@@ -610,6 +610,35 @@ int drawText(const AAFont &f, const char *s, int x, int baseline, uint16_t c, Al
   return w;
 }
 
+// an arrow pointing along compass bearing `to` (radians, 0 = up/north, clockwise), `len` px long,
+// centred on (cx, cy): an anti-aliased shaft with a solid head
+void drawArrow(float cx, float cy, float to, float len, uint16_t c, uint8_t alpha) {
+  float dx = sinf(to), dy = -cosf(to), px_ = -dy, py_ = dx;
+  float tx = cx + dx * len / 2, ty = cy + dy * len / 2;             // tip
+  float bx = cx - dx * len / 2, by = cy - dy * len / 2;             // tail
+  const float HL = 7, HW = 5, SW = 1.1f;                            // head length, head half-width, shaft half-width
+  float hx = tx - dx * HL, hy = ty - dy * HL;                       // middle of the head's base
+  float ax = hx + px_ * HW, ay = hy + py_ * HW, ex = hx - px_ * HW, ey = hy - py_ * HW;
+  auto edge = [](float x0, float y0, float x1, float y1, float x, float y) {  // signed distance, + inside (clockwise order)
+    float ux = x1 - x0, uy = y1 - y0, l = sqrtf(ux * ux + uy * uy);
+    return ((x - x0) * uy - (y - y0) * ux) / l;
+  };
+  // keep the triangle's corners clockwise so "inside" is positive for every edge
+  if ((ax - tx) * (ey - ty) - (ay - ty) * (ex - tx) > 0) { float t = ax; ax = ex; ex = t; t = ay; ay = ey; ey = t; }
+  int r = (int)(len / 2) + 3;
+  for (int y = (int)cy - r; y <= (int)cy + r; y++)
+    for (int x = (int)cx - r; x <= (int)cx + r; x++) {
+      float fx = x + 0.5f, fy = y + 0.5f;
+      // shaft: distance to the segment from the tail to the head's base
+      float vx = hx - bx, vy = hy - by, t = constrain(((fx - bx) * vx + (fy - by) * vy) / (vx * vx + vy * vy), 0.0f, 1.0f);
+      float ddx = fx - (bx + vx * t), ddy = fy - (by + vy * t);
+      float cov = constrain(SW + 0.5f - sqrtf(ddx * ddx + ddy * ddy), 0.0f, 1.0f);
+      float in = min(min(edge(tx, ty, ax, ay, fx, fy), edge(ax, ay, ex, ey, fx, fy)), edge(ex, ey, tx, ty, fx, fy));
+      cov = max(cov, constrain(in + 0.5f, 0.0f, 1.0f));
+      if (cov > 0) blend(x, y, c, (uint32_t)(cov * alpha));
+    }
+}
+
 // text with a soft dark shadow so it stays readable over bright skies and effects
 int drawTextS(const AAFont &f, const char *s, int x, int baseline, uint16_t c, Align a = LEFT) {
   drawText(f, s, x + 1, baseline + 2, 0, a, 110);
@@ -1158,25 +1187,31 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   drawIconAt(ICON_IMGS[code >= 0 ? iconFor(code, day) : ICON_NOT_AVAILABLE], LEFT_X, ICON_Y);
   drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 7, 186, C_WHITE, RIGHT);  // +7: the degree ring lines up with the Wi-Fi bars
   drawTextS(fCond, describe(code), LEFT_X, 194, C_WHITE);
-  // the next change, running on into the wind: "Clear skies from 1am, NW 23 km/h"; the unit, then the
-  // wind, are left out if the line would be too wide
-  char line[80];
-  strlcpy(line, w.change, sizeof line);
+  // the next change, then the wind: "Clear skies from 1am. ↘ 23 km/h", the arrow pointing the way it
+  // blows; the unit, then the wind, are left out if the line would be too wide
+  const uint16_t subC = rgb(222, 230, 245);
+  char head[48];
+  snprintf(head, sizeof head, "%s.", w.change);
+  int hx = LEFT_X + drawTextS(fSub, head, LEFT_X, 221, subC);
   if (!isnan(w.wind)) {
-    static const char *DIRS[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    const int room = RIGHT_X - hx, GAP = 7, AW = isnan(w.windDir) ? 0 : 16;  // arrow box
     int sp = (int)lroundf(w.wind);
-    const char *dir = isnan(w.windDir) ? "" : DIRS[(int)lroundf(fmodf(w.windDir + 360, 360) / 45) % 8];
-    char full[80], bare[80];
-    if (sp < 1) snprintf(full, sizeof full, "%s, calm", w.change), strlcpy(bare, full, sizeof bare);
-    else {
-      snprintf(full, sizeof full, "%s, %s%s%d %s", w.change, dir, *dir ? " " : "", sp, WIND_LABEL);
-      snprintf(bare, sizeof bare, "%s, %s%s%d", w.change, dir, *dir ? " " : "", sp);
+    char full[24], bare[12];
+    if (sp < 1) snprintf(full, sizeof full, "Calm"), strlcpy(bare, full, sizeof bare);
+    else snprintf(full, sizeof full, "%d %s", sp, WIND_LABEL), snprintf(bare, sizeof bare, "%d", sp);
+    bool calm = sp < 1, arrow = AW && !calm;
+    int lead = GAP + (arrow ? AW + GAP : 0);
+    const char *txt = lead + textWidth(fSub, full) <= room ? full : lead + textWidth(fSub, bare) <= room ? bare : nullptr;
+    if (txt) {
+      if (arrow) {
+        float cx = hx + GAP + AW / 2.0f, cy = 221 - 8;
+        float to = (w.windDir + 180) * DEG_TO_RAD;  // forecasts give where it blows from
+        drawArrow(cx + 1, cy + 2, to, AW, 0, 110);   // soft shadow, like the text's
+        drawArrow(cx, cy, to, AW, subC, 255);
+      }
+      drawTextS(fSub, txt, hx + lead, 221, subC);
     }
-    const int room = RIGHT_X - LEFT_X;
-    if (textWidth(fSub, full) <= room) strlcpy(line, full, sizeof line);
-    else if (textWidth(fSub, bare) <= room) strlcpy(line, bare, sizeof line);
   }
-  drawTextS(fSub, line, LEFT_X, 221, rgb(222, 230, 245));
 
   // bottom band: overnight low left of the divider, the next day's high right of it;
   // small icon on the left edge with the temperature just after it
