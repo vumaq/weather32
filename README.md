@@ -1,6 +1,7 @@
 # weather32
 
 Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
+https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-display-3d
 
 <table>
 <tr><td align="center"><img src="docs/screenshots/day-clear.png" width="220" alt="Clear · day"><br><sub>Clear · day</sub></td><td align="center"><img src="docs/screenshots/day-partly-cloudy.png" width="220" alt="Partly cloudy · day"><br><sub>Partly cloudy · day</sub></td><td align="center"><img src="docs/screenshots/day-overcast.png" width="220" alt="Overcast · day"><br><sub>Overcast · day</sub></td><td align="center"><img src="docs/screenshots/day-fog.png" width="220" alt="Fog · day"><br><sub>Fog · day</sub></td></tr>
