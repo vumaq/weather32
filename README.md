@@ -31,8 +31,8 @@ https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-
   (see `weather32/config.h`). Touch the screen while it's dimmed to wake it fully for 2 minutes.
 - **Touch:** tap to step through three volumes; hold for a second to turn the sound off or on. The speaker in the top bar
   shows which (an ✕ when off). Kept over a restart
-- **Demo mode:** power it up with a finger on the screen and it steps through the weather and times of day, 8 seconds
-  each, with DEMO MODE in the top bar. Power it up normally to leave
+- **Demo mode:** touch the screen within 4 seconds of plugging it in and it steps through the weather and times of day,
+  8 seconds each, with DEMO MODE in the top bar. Plug it in again without touching it to leave
 - Smooth animation: double-buffered, drawing on one core while the other streams frames to the panel over DMA
   (about 50 fps with rain); only the parts the effects touched are redrawn each frame
 

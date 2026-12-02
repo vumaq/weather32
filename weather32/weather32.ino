@@ -316,6 +316,7 @@ int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
 // demo mode: started by a finger on the screen at power-up; cycles through the weather and times of day
 bool demoMode = false, ignoreTouch = false;
 const uint32_t DEMO_STEP_MS = 8000;
+const uint32_t DEMO_WINDOW_MS = 4000;  // after power-up: a finger on the screen by then starts it
 const int8_t DEMO[][2] = {  // weather code, time of day (0 night, 1 day, 2 dusk)
     {0, 1},  {0, 2},  {0, 0},  {2, 1},  {2, 0},  {3, 1},  {45, 1}, {45, 0},
     {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1},
@@ -1893,10 +1894,6 @@ void setup() {
   else
     display = new Arduino_SH8601(bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT);
   if (!display->begin(QSPI_HZ)) USBSerial.println("display init failed");
-  // a finger on the screen at power-up: demo mode (a normal power-up leaves it)
-  for (int i = 0; i < 5 && !demoMode; i++, delay(40)) demoMode = touched();
-  ignoreTouch = demoMode;
-  if (demoMode) USBSerial.println("demo mode");
   display->fillScreen(0);
   display->setBrightness(DAY_BRIGHTNESS);
   panelColOffset = v2 ? 16 : 0;
@@ -1943,6 +1940,16 @@ void loop() {
     lastNtp = time(nullptr);
     writeRtc(lastNtp);
     USBSerial.printf("ntp: synced %lld\n", (long long)lastNtp);
+  }
+  // a finger put on the screen in the first few seconds after power-up: demo mode. (One already there
+  // as it powers up isn't seen: the touch chip takes it as the untouched screen when it calibrates.)
+  static bool demoChecked = false;
+  if (!demoChecked) {
+    if (touched()) {
+      demoMode = ignoreTouch = true;
+      USBSerial.println("demo mode");
+    }
+    if (demoMode || millis() > DEMO_WINDOW_MS) demoChecked = true;
   }
   pollTouch();
   updateMode();
