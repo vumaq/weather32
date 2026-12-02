@@ -1,0 +1,1473 @@
+// weather32: local weather at a glance on the Waveshare ESP32-S3-Touch-AMOLED-1.8
+// (original SH8601 or V2 CO5300 panel, detected at start-up). Landscape.
+//
+// Shows the conditions and temperature now, the overnight low (10pm-7am) and the next day's high,
+// from Open-Meteo (no API key), refreshed every 15 minutes, over a sky that matches the weather
+// with layered full-screen effects (rain with splashes and drops on the glass, snow, fog, drifting
+// clouds, stars, lightning). Icons: Meteocons. Text: Inter, anti-aliased.
+// The time comes from the internet (NTP) and is kept in the onboard PCF85063 RTC.
+//
+// Overnight (10pm-7am) the screen dims and turns black and white. Hold a finger on it for about a
+// second to wake it to full colour for 2 minutes.
+//
+// USB serial commands:
+//   T<unix seconds>  set the time (see set-time.py)
+//   ?                print status
+//   W<code>          preview a WMO weather code, e.g. W63 rain, W75 snow, W95 storm, W45 fog, W0 clear
+//   W                back to the real weather
+//   N / D / E / A    preview night / day / evening (dusk) / automatic
+//   M                toggle the overnight dim black-and-white mode, to preview it
+//   S                send a screenshot (see tools/screenshot.py)
+#include <Arduino.h>
+#include <Wire.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <NetworkClientSecure.h>
+#include <ArduinoJson.h>
+#include <time.h>
+#include <sys/time.h>
+#include "esp_sntp.h"
+#include "esp_heap_caps.h"
+#include "driver/spi_master.h"
+#include "HWCDC.h"
+#include "Arduino_GFX_Library.h"
+#include "SensorPCF85063.hpp"
+#include "pin_config.h"
+#include "types.h"
+#include "secrets.h"  // WIFI_SSID, WIFI_PASS (not in git, see secrets.example.h)
+#include "icons.h"
+#include "fonts.h"
+
+// ---- settings -------------------------------------------------------------
+static const char *TZ_NZ = "NZST-12NZDT,M9.5.0,M4.1.0/3";
+static const char *LATITUDE = "-43.5321";  // Christchurch
+static const char *LONGITUDE = "172.6362";
+static const int NIGHT_START = 22, NIGHT_END = 7;  // overnight low window + dim mode, local hours
+static const uint32_t WEATHER_EVERY_MS = 15UL * 60 * 1000;
+static const uint8_t BRIGHTNESS = 200;
+static const uint8_t NIGHT_BRIGHTNESS = 18;       // overnight, black and white
+static const uint32_t WAKE_MS = 2UL * 60 * 1000;  // long press wakes it this long
+static const uint32_t HOLD_MS = 900;              // how long counts as a long press
+#ifndef QSPI_HZ
+#define QSPI_HZ 40000000                          // display link speed
+#endif
+
+static const uint8_t TOUCH_FT3168 = 0x38;  // original board
+static const uint8_t TOUCH_CST820 = 0x15;  // V2 board
+
+// landscape screen
+static const int W = LCD_HEIGHT, H = LCD_WIDTH;  // 448 x 368
+static const int NW = LCD_WIDTH;                 // native row length (portrait panel)
+static const int PAD = 36;
+static const uint16_t C_WHITE = 0xFFFF;
+
+HWCDC USBSerial;
+SensorPCF85063 rtc;
+// shared: the library only sets the panel up; frames go through our own pipelined sender below
+Arduino_DataBus *bus = new Arduino_ESP32QSPI(LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3, true);
+Arduino_OLED *display = nullptr;  // SH8601 / CO5300
+
+// ---- colour helpers ---------------------------------------------------------------
+static inline uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
+
+// mix src over dst, a = 0..255
+static inline uint16_t mix(uint16_t dst, uint16_t src, uint32_t a) {
+  uint32_t a5 = (a + 4) >> 3;  // 0..32
+  uint32_t fg = src, bg = dst;
+  fg = (fg | fg << 16) & 0x07E0F81F;
+  bg = (bg | bg << 16) & 0x07E0F81F;
+  bg += (((fg - bg) * a5) >> 5);
+  bg &= 0x07E0F81F;
+  return (uint16_t)(bg | bg >> 16);
+}
+
+// ---- frame buffers (double buffered) ----------------------------------------------
+// Core 1 draws the next frame while core 0 sends the finished one to the panel.
+// We draw straight into the buffers in landscape coordinates; the panel is portrait, so
+// landscape (x, y) lives at native row (W-1-x), column y  (same mapping as GFX rotation 3).
+uint16_t *fbA = nullptr;    // the two frame buffers
+uint16_t *fb = nullptr;     // being drawn
+uint16_t *fbOut = nullptr;  // being sent / last sent
+uint16_t *sky = nullptr;    // background for the current weather, rebuilt when it changes
+uint16_t *fgC = nullptr;    // foreground (icon, text) colour, rebuilt when what it shows changes
+uint8_t *fgA = nullptr;     // foreground alpha
+uint16_t *base = nullptr;   // sky with the foreground on top: what each frame starts from
+bool fgMode = false;        // drawing into the foreground layer instead of fb
+bool underMode = false;     // effects that go behind the foreground (clouds, fog, stars)
+
+// Only the parts of a frame that effects drew on are restored from `base` for the next frame.
+// Tiles are 16x16 landscape pixels; each of the two buffers keeps its own map.
+static const int TS = 16, TILES_X = (LCD_HEIGHT + TS - 1) / TS, TILES_Y = (LCD_WIDTH + TS - 1) / TS;
+uint8_t dirtyMap[2][TILES_X * TILES_Y];
+bool fullDirty[2] = {true, true};
+uint8_t *dirty = dirtyMap[0];  // map for fb
+SemaphoreHandle_t bufferFree, frameReady;
+uint16_t *volatile frameToSend = nullptr;
+volatile bool monoFrame = false;
+volatile int wantBrightness = BRIGHTNESS;
+volatile uint32_t framesSent = 0, flushUsTotal = 0;
+
+static inline size_t idx(int x, int y) { return (size_t)(W - 1 - x) * NW + y; }
+static inline uint16_t *px(uint16_t *buf, int x, int y) { return buf + idx(x, y); }
+static inline void blend(int x, int y, uint16_t c, uint32_t a) {
+  if (fgMode) {  // "over" compositing onto the transparent foreground layer
+    if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H || !a) return;
+    size_t i = idx(x, y);
+    uint32_t A = fgA[i], out = a + A * (255 - a) / 255;
+    fgC[i] = A ? mix(fgC[i], c, a * 255 / out) : c;
+    fgA[i] = out;
+    return;
+  }
+  if ((unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H && a) {
+    size_t i = idx(x, y);
+    dirty[(y / TS) * TILES_X + x / TS] = 1;
+    if (underMode && (a = a * (255 - fgA[i]) >> 8) == 0) return;
+    uint16_t *p = fb + i;
+    *p = a >= 255 ? c : mix(*p, c, a);
+  }
+}
+
+// mark a column span as drawn on
+static inline void markSpan(int x, int ya, int yb) {
+  for (int t = ya / TS; t <= yb / TS; t++) dirty[t * TILES_X + x / TS] = 1;
+}
+// blend into a pointer we already have, honouring underMode
+static inline void blendAt(uint16_t *p, uint16_t c, uint32_t a) {
+  if (underMode) a = a * (255 - fgA[p - fb]) >> 8;
+  if (a) *p = mix(*p, c, a);
+}
+
+static inline uint16_t toGrey(uint16_t c) {
+  uint32_t r = (c >> 11) << 3, g = ((c >> 5) & 0x3F) << 2, b = (c & 0x1F) << 3;
+  uint32_t y = (r * 77 + g * 150 + b * 29) >> 8;
+  return ((y >> 3) << 11) | ((y >> 2) << 5) | (y >> 3);
+}
+
+// ---- sending frames to the panel ---------------------------------------------------------
+// The library sends one chunk, waits for it, then byte-swaps the next. This sender byte-swaps
+// (and greys, overnight) the next chunk into one DMA buffer while the other is going out.
+static const int CHUNK = 8192;  // pixels per transfer
+spi_device_handle_t panelSpi;
+uint16_t *txBuf[2];
+int panelColOffset = 0;  // 16 on the V2 (CO5300) panel
+
+bool panelBegin() {
+  spi_device_interface_config_t cfg = {};
+  cfg.command_bits = 8;
+  cfg.address_bits = 24;
+  cfg.mode = 0;
+  cfg.clock_source = SPI_CLK_SRC_DEFAULT;
+  cfg.clock_speed_hz = QSPI_HZ;
+  cfg.spics_io_num = -1;  // chip select by hand: it stays low for the whole frame
+  cfg.flags = SPI_DEVICE_HALFDUPLEX;
+  cfg.queue_size = 2;
+  if (spi_bus_add_device(SPI2_HOST, &cfg, &panelSpi) != ESP_OK) return false;
+  for (int i = 0; i < 2; i++) {
+    txBuf[i] = (uint16_t *)heap_caps_aligned_alloc(16, CHUNK * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!txBuf[i]) return false;
+  }
+  return true;
+}
+
+static void panelCmd(uint8_t reg, const uint8_t *data, int n) {  // n <= 4
+  spi_transaction_t t = {};
+  t.flags = (n ? SPI_TRANS_USE_TXDATA : 0) | SPI_TRANS_MULTILINE_CMD | SPI_TRANS_MULTILINE_ADDR;
+  t.cmd = 0x02;
+  t.addr = (uint32_t)reg << 8;
+  if (n) memcpy(t.tx_data, data, n);
+  t.length = n * 8;
+  digitalWrite(LCD_CS, LOW);
+  spi_device_polling_transmit(panelSpi, &t);
+  digitalWrite(LCD_CS, HIGH);
+}
+
+static void panelWindow() {
+  uint16_t x0 = panelColOffset, x1 = panelColOffset + LCD_WIDTH - 1, y1 = LCD_HEIGHT - 1;
+  uint8_t ca[4] = {(uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1};
+  uint8_t ra[4] = {0, 0, (uint8_t)(y1 >> 8), (uint8_t)y1};
+  panelCmd(0x2A, ca, 4);  // column range
+  panelCmd(0x2B, ra, 4);  // row range
+  panelCmd(0x2C, nullptr, 0);  // memory write
+}
+
+void sendFrame(const uint16_t *buf, bool mono) {
+  spi_device_acquire_bus(panelSpi, portMAX_DELAY);
+  panelWindow();
+  static spi_transaction_ext_t tr[2];
+  const size_t total = (size_t)W * H;
+  size_t done = 0;
+  int k = 0, inflight = 0;
+  digitalWrite(LCD_CS, LOW);
+  while (done < total) {
+    int b = k & 1;
+    if (inflight == 2) {  // wait for the transfer that used this buffer
+      spi_transaction_t *r;
+      spi_device_get_trans_result(panelSpi, &r, portMAX_DELAY);
+      inflight--;
+    }
+    size_t n = min((size_t)CHUNK, total - done);
+    uint16_t *dst = txBuf[b];
+    const uint16_t *src = buf + done;
+    if (mono)
+      for (size_t i = 0; i < n; i++) dst[i] = __builtin_bswap16(toGrey(src[i]));
+    else
+      for (size_t i = 0; i < n; i++) dst[i] = __builtin_bswap16(src[i]);
+    spi_transaction_ext_t &t = tr[b];
+    memset(&t, 0, sizeof t);
+    if (k == 0) {
+      t.base.flags = SPI_TRANS_MODE_QIO;
+      t.base.cmd = 0x32;
+      t.base.addr = 0x003C00;
+    } else {  // carry on: no command or address, just pixels
+      t.base.flags = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR | SPI_TRANS_VARIABLE_DUMMY;
+    }
+    t.base.tx_buffer = dst;
+    t.base.length = n * 16;
+    spi_device_queue_trans(panelSpi, &t.base, portMAX_DELAY);
+    inflight++;
+    done += n;
+    k++;
+  }
+  while (inflight--) {
+    spi_transaction_t *r;
+    spi_device_get_trans_result(panelSpi, &r, portMAX_DELAY);
+  }
+  digitalWrite(LCD_CS, HIGH);
+  spi_device_release_bus(panelSpi);
+}
+
+void panelBrightness(uint8_t v) {
+  spi_device_acquire_bus(panelSpi, portMAX_DELAY);
+  panelCmd(0x51, &v, 1);
+  spi_device_release_bus(panelSpi);
+}
+
+void flushTask(void *) {
+  int lastBrightness = -1;
+  for (;;) {
+    xSemaphoreTake(frameReady, portMAX_DELAY);
+    uint32_t t0 = micros();
+    sendFrame(frameToSend, monoFrame);
+    if (wantBrightness != lastBrightness) {
+      lastBrightness = wantBrightness;
+      panelBrightness(lastBrightness);
+    }
+    flushUsTotal += micros() - t0;
+    framesSent++;
+    xSemaphoreGive(bufferFree);
+    vTaskDelay(1);  // let core 0's idle task (and the watchdog) breathe
+  }
+}
+
+void present() {
+  xSemaphoreTake(bufferFree, portMAX_DELAY);  // previous frame has gone out
+  uint16_t *done = fb;
+  fb = fbOut;
+  fbOut = done;
+  frameToSend = done;
+  xSemaphoreGive(frameReady);
+}
+
+// ---- RTC <-> system time --------------------------------------------------
+static int64_t daysFromCivil(int y, unsigned m, unsigned d) {  // H. Hinnant
+  y -= m <= 2;
+  const int era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = (unsigned)(y - era * 400);
+  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097LL + (int64_t)doe - 719468;
+}
+
+time_t rtcEpoch() {
+  RTC_DateTime t = rtc.getDateTime();
+  if (t.getYear() < 2025) return 0;  // never set
+  return (time_t)(daysFromCivil(t.getYear(), t.getMonth(), t.getDay()) * 86400LL + t.getHour() * 3600 +
+                  t.getMinute() * 60 + t.getSecond());
+}
+
+void writeRtc(time_t e) {
+  struct tm u;
+  gmtime_r(&e, &u);
+  rtc.setDateTime(u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, u.tm_hour, u.tm_min, u.tm_sec);
+}
+
+void setSystemTime(time_t e) {
+  struct timeval tv = {e, 0};
+  settimeofday(&tv, nullptr);
+}
+
+bool timeValid() { return time(nullptr) > 1735689600; }  // after 2025-01-01
+
+volatile bool ntpSynced = false;
+time_t lastNtp = 0;
+void onNtpSync(struct timeval *) { ntpSynced = true; }
+
+// ---- weather (fetched on core 1, alongside drawing) ------------------------------------------------------
+Weather weather;
+SemaphoreHandle_t weatherLock;
+volatile bool wifiUp = false;
+volatile int wifiRssi = 0;
+int previewCode = -2;  // -2 = off
+int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
+
+// The night we care about: the one we're in (midnight-7am) or the coming one (10pm-7am).
+void overnightWindow(time_t now, time_t &start, time_t &end, int &endYear, int &endYday) {
+  struct tm lt;
+  localtime_r(&now, &lt);
+  struct tm e = lt;
+  e.tm_hour = NIGHT_END;
+  e.tm_min = e.tm_sec = 0;
+  if (lt.tm_hour >= NIGHT_END) e.tm_mday += 1;
+  e.tm_isdst = -1;
+  end = mktime(&e);  // normalises month/year rollover and DST
+  struct tm s;
+  localtime_r(&end, &s);
+  endYear = s.tm_year;
+  endYday = s.tm_yday;
+  s.tm_mday -= 1;
+  s.tm_hour = NIGHT_START;
+  s.tm_isdst = -1;
+  start = mktime(&s);
+}
+
+// ---- conditions -------------------------------------------------------------
+Kind kindOf(int c) {
+  if (c < 0) return K_NONE;
+  if (c <= 1) return K_CLEAR;
+  if (c == 2) return K_PARTLY;
+  if (c == 3) return K_CLOUDY;
+  if (c == 45 || c == 48) return K_FOG;
+  if (c >= 51 && c <= 57) return K_DRIZZLE;
+  if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return K_RAIN;
+  if ((c >= 71 && c <= 77) || c == 85 || c == 86) return K_SNOW;
+  if (c >= 95) return K_STORM;
+  return K_CLOUDY;
+}
+
+const char *describe(int c) {
+  switch (c) {
+    case 0: return "Clear";
+    case 1: return "Mostly clear";
+    case 2: return "Partly cloudy";
+    case 3: return "Overcast";
+    case 45: case 48: return "Fog";
+    case 51: case 53: case 55: return "Drizzle";
+    case 56: case 57: return "Freezing drizzle";
+    case 61: return "Light rain";
+    case 63: return "Rain";
+    case 65: return "Heavy rain";
+    case 66: case 67: return "Freezing rain";
+    case 71: return "Light snow";
+    case 73: return "Snow";
+    case 75: return "Heavy snow";
+    case 77: return "Snow grains";
+    case 80: return "Light showers";
+    case 81: return "Showers";
+    case 82: return "Heavy showers";
+    case 85: case 86: return "Snow showers";
+    case 95: return "Thunderstorm";
+    case 96: case 99: return "Thunderstorm, hail";
+  }
+  return "";
+}
+
+int intensity(int c) {  // 1..3
+  switch (c) {
+    case 51: case 56: case 61: case 71: case 77: case 80: case 85: return 1;
+    case 53: case 63: case 73: case 81: case 86: case 66: return 2;
+    case 55: case 57: case 65: case 67: case 75: case 82: case 95: case 96: case 99: return 3;
+  }
+  return 1;
+}
+
+// broad groups: a change between groups is worth mentioning
+Group groupOf(int c) {
+  switch (kindOf(c)) {
+    case K_CLEAR: case K_PARTLY: return G_FAIR;
+    case K_FOG: return G_FOG;
+    case K_DRIZZLE: case K_RAIN: case K_STORM: return G_WET;
+    case K_SNOW: return G_SNOW;
+    default: return G_CLOUD;
+  }
+}
+
+// "5pm", "12am"
+void hourText(time_t t, char *out, size_t n) {
+  struct tm lt;
+  localtime_r(&t, &lt);
+  int h = lt.tm_hour % 12;
+  snprintf(out, n, "%d%s", h ? h : 12, lt.tm_hour >= 12 ? "pm" : "am");
+}
+
+// The next notable change in the next 12 hours, e.g. "Clearing at 5pm", "Rain from 9pm".
+// A change has to last at least two hours to count, so a one-hour blip isn't reported.
+void nextChange(Weather &w, time_t now, JsonArray ht, JsonArray hc, JsonArray hd) {
+  Group cur = groupOf(w.code);
+  for (size_t i = 0; i + 1 < ht.size(); i++) {
+    time_t t = ht[i] | 0L;
+    if (t <= now) continue;
+    if (t > now + 12 * 3600) break;
+    int c = hc[i] | -1, c2 = hc[i + 1] | -1;
+    if (c < 0 || groupOf(c) == cur || groupOf(c2) != groupOf(c)) continue;
+    char at[8];
+    hourText(t, at, sizeof at);
+    Group g = groupOf(c);
+    if (g == G_FAIR) {
+      bool night = (hd[i] | 1) == 0;
+      snprintf(w.change, sizeof w.change, (cur == G_WET || cur == G_SNOW) ? "Dry from %s" : night ? "Clear skies from %s" : "Clearing at %s", at);
+    } else if (g == G_CLOUD) {
+      snprintf(w.change, sizeof w.change, (cur == G_WET || cur == G_SNOW) ? "Easing at %s" : "Clouding over at %s", at);
+    } else {
+      snprintf(w.change, sizeof w.change, "%s from %s", describe(c), at);
+    }
+    return;
+  }
+  snprintf(w.change, sizeof w.change, "No change for 12 hours");
+}
+
+bool fetchWeather(Weather &w) {
+  String url = String("https://api.open-meteo.com/v1/forecast?latitude=") + LATITUDE + "&longitude=" + LONGITUDE +
+               "&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,is_day"
+               "&daily=temperature_2m_max,weather_code,sunrise,sunset"
+               "&timezone=Pacific%2FAuckland&timeformat=unixtime&past_days=1&forecast_days=3";
+  NetworkClientSecure client;
+  client.setInsecure();            // public weather data only; nothing private is sent
+  client.setHandshakeTimeout(15);  // seconds; a stalled server must not block the weather forever
+  client.setTimeout(15000);
+  HTTPClient http;
+  http.setConnectTimeout(10000);
+  http.setTimeout(15000);
+  USBSerial.println("weather: fetching");
+  if (!http.begin(client, url)) {
+    USBSerial.println("weather: begin failed");
+    return false;
+  }
+  int code = http.GET();
+  bool ok = false;
+  if (code == 200) {
+    String body = http.getString();
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, body);
+    if (!err) {
+      time_t now = time(nullptr), start, end;
+      int endYear, endYday;
+      overnightWindow(now, start, end, endYear, endYday);
+      struct tm nl;
+      localtime_r(&now, &nl);
+      w.highIsToday = nl.tm_hour < NIGHT_END;
+      w.now = doc["current"]["temperature_2m"] | NAN;
+      w.code = doc["current"]["weather_code"] | -1;
+      w.isDay = (doc["current"]["is_day"] | 1) == 1;
+      w.wind = doc["current"]["wind_speed_10m"] | NAN;
+      w.windDir = doc["current"]["wind_direction_10m"] | NAN;
+      JsonArray ht = doc["hourly"]["time"], hv = doc["hourly"]["temperature_2m"], hc = doc["hourly"]["weather_code"],
+                hd = doc["hourly"]["is_day"];
+      int seen[100] = {0};  // hours of each weather code overnight
+      for (size_t i = 0; i < ht.size(); i++) {
+        time_t t = ht[i] | 0L;
+        if (t < start || t > end) continue;
+        if (!hv[i].isNull()) {
+          float v = hv[i];
+          if (isnan(w.low) || v < w.low) w.low = v;
+        }
+        int c = hc[i] | -1;
+        if (c >= 0 && c < 100) seen[c]++;
+      }
+      // overnight icon: the most significant weather that lasts at least two hours (else the worst at all)
+      for (int c = 99; c >= 0; c--)
+        if (seen[c] >= 2) { w.lowCode = c; break; }
+      if (w.lowCode < 0)
+        for (int c = 99; c >= 0; c--)
+          if (seen[c]) { w.lowCode = c; break; }
+      nextChange(w, now, ht, hc, hd);
+      JsonArray dt = doc["daily"]["time"], dv = doc["daily"]["temperature_2m_max"], dc = doc["daily"]["weather_code"],
+                sr = doc["daily"]["sunrise"], ss = doc["daily"]["sunset"];
+      for (size_t i = 0; i < sr.size() && w.nSun < 4; i++) {
+        w.rise[w.nSun] = sr[i] | 0L;
+        w.set[w.nSun] = ss[i] | 0L;
+        if (w.rise[w.nSun] && w.set[w.nSun]) w.nSun++;
+      }
+      for (size_t i = 0; i < dt.size(); i++) {
+        time_t t = (time_t)(dt[i] | 0L) + 12 * 3600;  // midday of that day
+        struct tm d;
+        localtime_r(&t, &d);
+        if (d.tm_year == endYear && d.tm_yday == endYday && !dv[i].isNull()) {
+          w.high = dv[i];
+          w.highCode = dc[i] | -1;
+        }
+      }
+      w.at = now;
+      w.ok = ok = !isnan(w.now);
+      USBSerial.printf("weather: code %d %s, now %.1f, wind %.0f km/h from %.0f, low %.1f (code %d), high %.1f (code %d), next: %s\n", w.code,
+                       w.isDay ? "day" : "night", w.now, w.wind, w.windDir, w.low, w.lowCode, w.high, w.highCode, w.change);
+    } else {
+      USBSerial.printf("weather: JSON error %s\n", err.c_str());
+    }
+  } else {
+    USBSerial.printf("weather: HTTP %d\n", code);
+  }
+  http.end();
+  return ok;
+}
+
+void netTask(void *) {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  uint32_t lastFetch = 0;
+  bool fetched = false;
+  for (;;) {
+    bool up = WiFi.status() == WL_CONNECTED;
+    if (up) wifiRssi = WiFi.RSSI();
+    if (up != wifiUp) {
+      wifiUp = up;
+      USBSerial.printf("wifi: %s\n", up ? WiFi.localIP().toString().c_str() : "disconnected");
+    }
+    if (up && timeValid() && (!fetched || millis() - lastFetch > WEATHER_EVERY_MS)) {
+      Weather w;
+      lastFetch = millis();
+      if (fetchWeather(w)) {
+        fetched = true;
+        xSemaphoreTake(weatherLock, portMAX_DELAY);
+        weather = w;
+        xSemaphoreGive(weatherLock);
+      } else {
+        lastFetch = millis() - WEATHER_EVERY_MS + 60000;  // retry in a minute
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+}
+
+IconId iconFor(int c, bool day) {
+  switch (kindOf(c)) {
+    case K_CLEAR: return day ? ICON_CLEAR_DAY : ICON_CLEAR_NIGHT;
+    case K_PARTLY: return day ? ICON_PARTLY_CLOUDY_DAY : ICON_PARTLY_CLOUDY_NIGHT;
+    case K_CLOUDY: return ICON_OVERCAST;
+    case K_FOG: return day ? ICON_FOG_DAY : ICON_FOG_NIGHT;
+    case K_DRIZZLE: return (c == 56 || c == 57) ? ICON_SLEET : ICON_DRIZZLE;
+    case K_RAIN:
+      if (c == 66 || c == 67) return ICON_SLEET;
+      if (c >= 80) return day ? ICON_PARTLY_CLOUDY_DAY_RAIN : ICON_PARTLY_CLOUDY_NIGHT_RAIN;
+      return ICON_RAIN;
+    case K_SNOW: return ICON_SNOW;
+    case K_STORM: return day ? ICON_THUNDERSTORMS_DAY_RAIN : ICON_THUNDERSTORMS_NIGHT_RAIN;
+    default: return ICON_NOT_AVAILABLE;
+  }
+}
+
+// ---- drawing: icons and anti-aliased text ------------------------------------------------
+// draw an icon with the left edge of the picture at `left`, centred vertically on cy
+void drawIconAt(const IconImg &ic, int left, int cy) {
+  int y0 = cy - ic.h / 2, i = 0;
+  for (int y = 0; y < ic.h; y++)
+    for (int x = 0; x < ic.w; x++, i++) {
+      uint8_t a4 = (ic.alpha4[i >> 1] >> ((i & 1) ? 0 : 4)) & 0x0F;
+      if (a4) blend(left + x, y0 + y, ic.rgb[i], a4 * 17);
+    }
+}
+
+const AAGlyph *glyph(const AAFont &f, uint16_t cp) {
+  for (int i = 0; i < f.n; i++)
+    if (f.glyphs[i].cp == cp) return &f.glyphs[i];
+  return nullptr;
+}
+
+// decode UTF-8 just enough for ASCII and the degree sign
+static int nextCp(const char *&s) {
+  uint8_t c = *s++;
+  if (c < 0x80) return c;
+  if ((c & 0xE0) == 0xC0 && *s) return ((c & 0x1F) << 6) | (*s++ & 0x3F);
+  return '?';
+}
+
+int textWidth(const AAFont &f, const char *s) {
+  int w = 0;
+  while (*s) {
+    const AAGlyph *g = glyph(f, nextCp(s));
+    if (g) w += g->adv;
+  }
+  return w;
+}
+
+int drawText(const AAFont &f, const char *s, int x, int baseline, uint16_t c, Align a = LEFT, uint8_t alpha = 255) {
+  int w = textWidth(f, s);
+  if (a == CENTER) x -= w / 2;
+  if (a == RIGHT) x -= w;
+  while (*s) {
+    const AAGlyph *g = glyph(f, nextCp(s));
+    if (!g) continue;
+    const uint8_t *bits = f.bits + g->off;
+    int rowBytes = (g->w + 1) / 2;
+    for (int gy = 0; gy < g->h; gy++)
+      for (int gx = 0; gx < g->w; gx++) {
+        uint8_t a4 = (bits[gy * rowBytes + (gx >> 1)] >> ((gx & 1) ? 0 : 4)) & 0x0F;
+        if (a4) blend(x + g->dx + gx, baseline + g->dy + gy, c, a4 * 17 * alpha / 255);
+      }
+    x += g->adv;
+  }
+  return w;
+}
+
+// text with a soft dark shadow so it stays readable over bright skies and effects
+int drawTextS(const AAFont &f, const char *s, int x, int baseline, uint16_t c, Align a = LEFT) {
+  drawText(f, s, x + 1, baseline + 2, 0, a, 110);
+  return drawText(f, s, x, baseline, c, a);
+}
+
+// ---- drawing: shapes with soft edges ---------------------------------------------------------
+void softDisc(float cx, float cy, float r, uint16_t c, uint8_t a) {  // alpha falls off to the edge
+  // walk in memory order (landscape y is contiguous in the buffer) with integer maths: this is hot
+  if (r < 1 || !a) return;
+  int ri = (int)r, icx = (int)cx, icy = (int)cy;
+  int x0 = max(0, icx - ri), x1 = min(W - 1, icx + ri), y0 = max(0, icy - ri), y1 = min(H - 1, icy + ri);
+  if (x0 > x1 || y0 > y1) return;
+  int r2 = ri * ri;
+  uint32_t k = ((uint32_t)a << 16) / r2;  // alpha drop per unit of distance squared, 16.16
+  for (int x = x0; x <= x1; x++) {
+    int dx = x - icx, dx2 = dx * dx;
+    if (dx2 >= r2) continue;
+    int span = (int)sqrtf((float)(r2 - dx2));
+    int ya = max(y0, icy - span), yb = min(y1, icy + span);
+    if (ya > yb) continue;
+    markSpan(x, ya, yb);
+    uint16_t *p = px(fb, x, ya);
+    for (int y = ya; y <= yb; y++, p++) {
+      int dy = y - icy;
+      int d2 = dx2 + dy * dy;
+      int al = a - (int)((d2 * k) >> 16);
+      if (al > 0) blendAt(p, c, al);
+    }
+  }
+}
+
+void disc(float cx, float cy, float r, uint16_t c, uint8_t a) {  // anti-aliased solid disc
+  int x0 = cx - r - 1, x1 = cx + r + 1, y0 = cy - r - 1, y1 = cy + r + 1;
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) {
+      float d = sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy));
+      float cov = constrain(r + 0.5f - d, 0.0f, 1.0f);
+      if (cov > 0) blend(x, y, c, (uint32_t)(a * cov));
+    }
+}
+
+// streak from (x, y) back along (dx, dy), fading towards the tail
+void streak(float x, float y, float dx, float dy, uint16_t c, uint8_t a, int width) {
+  int n = max(fabsf(dx), fabsf(dy));
+  if (n < 1) n = 1;
+  for (int i = 0; i <= n; i++) {
+    float t = (float)i / n;
+    uint32_t al = a * (1 - t);
+    int sx = x - dx * t, sy = y - dy * t;
+    blend(sx, sy, c, al);
+    if (width > 1) blend(sx + 1, sy, c, al / 2);
+  }
+}
+
+// ---- sky backgrounds ------------------------------------------------------------------
+
+// dusk: the last stretch before sunset, a deep blue-violet top over a warm horizon (muted under cloud)
+Sky duskSky(Kind k) {
+  switch (k) {
+    case K_CLEAR: return Sky{{26, 30, 76}, {176, 92, 66}};
+    case K_PARTLY: return Sky{{32, 32, 72}, {160, 88, 72}};
+    case K_CLOUDY: return Sky{{36, 34, 50}, {112, 80, 76}};
+    case K_FOG: return Sky{{56, 52, 62}, {132, 108, 100}};
+    case K_DRIZZLE:
+    case K_RAIN: return Sky{{22, 22, 38}, {78, 60, 66}};
+    case K_STORM: return Sky{{18, 12, 30}, {70, 44, 56}};
+    case K_SNOW: return Sky{{52, 52, 78}, {146, 118, 116}};
+    default: return Sky{{0, 0, 0}, {0, 0, 0}};
+  }
+}
+
+Sky skyFor(Kind k, bool day, bool dusk) {
+  if (dusk) return duskSky(k);
+  switch (k) {
+    case K_CLEAR: return day ? Sky{{14, 58, 128}, {58, 128, 196}} : Sky{{2, 4, 16}, {14, 24, 54}};
+    case K_PARTLY: return day ? Sky{{22, 56, 110}, {76, 116, 160}} : Sky{{6, 8, 18}, {26, 32, 46}};
+    case K_CLOUDY: return day ? Sky{{40, 46, 58}, {86, 94, 108}} : Sky{{10, 11, 16}, {32, 35, 42}};
+    case K_FOG: return day ? Sky{{58, 62, 68}, {104, 108, 114}} : Sky{{16, 17, 20}, {44, 46, 50}};
+    case K_DRIZZLE:
+    case K_RAIN: return day ? Sky{{20, 30, 46}, {54, 68, 88}} : Sky{{5, 7, 12}, {22, 28, 38}};
+    case K_STORM: return day ? Sky{{14, 12, 28}, {44, 40, 64}} : Sky{{4, 3, 10}, {22, 20, 34}};
+    case K_SNOW: return day ? Sky{{46, 58, 78}, {108, 120, 138}} : Sky{{10, 13, 20}, {38, 44, 56}};
+    default: return Sky{{0, 0, 0}, {0, 0, 0}};
+  }
+}
+
+static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+// layout
+// everything lines up on two edges: LEFT_X (time, icons, text, labels) and RIGHT_X (Wi-Fi, temperatures).
+// The bottom is one darker band from BAND_TOP down, split into two halves by a thin vertical line.
+static const int BAND_TOP = 244, HALF = W / 2;
+static const int LEFT_X = PAD, RIGHT_X = W - PAD;
+static const int ICON_X = LEFT_X + 58, ICON_Y = 112;  // middle of the big icon (for the sun glow)
+
+// background: dithered vertical gradient, a glow behind the sun or moon, and the two panels
+void buildSky(Kind k, bool day, bool dusk, bool loading) {
+  Sky s = skyFor(k, day, dusk);
+  uint16_t *save = fb;
+  fb = sky;
+  for (int y = 0; y < H; y++) {
+    float t = (float)y / (H - 1);
+    float c[3];
+    for (int i = 0; i < 3; i++) c[i] = s.t[i] + (s.b[i] - s.t[i]) * t;
+    for (int x = 0; x < W; x++) {
+      float d = (BAYER[y & 3][x & 3] - 7.5f) / 16.0f;  // spread rounding error so there's no banding
+      int r = constrain((int)(c[0] + d * 8), 0, 255), g = constrain((int)(c[1] + d * 4), 0, 255),
+          b = constrain((int)(c[2] + d * 8), 0, 255);
+      *px(sky, x, y) = rgb(r, g, b);
+    }
+  }
+  if (!loading && (k == K_CLEAR || k == K_PARTLY)) {  // warm sun glow / cool moon glow behind the icon
+    uint16_t glow = dusk ? rgb(255, 140, 70) : day ? rgb(255, 196, 90) : rgb(150, 170, 230);
+    softDisc(ICON_X, ICON_Y, 130, glow, dusk ? 80 : day ? 70 : 34);
+  }
+  if (k == K_CLOUDY) drawCloudDeck(day, dusk);
+  // the bottom band for the overnight low and the next day's high, with a soft top edge and a divider
+  if (!loading) {
+    uint16_t bc = k == K_NONE ? C_WHITE : 0;
+    int ba = k == K_NONE ? 22 : 90;
+    for (int y = BAND_TOP; y < H; y++) {
+      int a = ba * min(y - BAND_TOP + 1, 10) / 10;
+      for (int x = 0; x < W; x++) blend(x, y, bc, a);
+    }
+    for (int y = BAND_TOP + 18; y < H - 18; y++) blend(HALF, y, C_WHITE, 45);
+  }
+  fb = save;
+}
+
+// ---- effects --------------------------------------------------------------------------
+static const int MAX_P = 220, MAX_DROPS = 16, MAX_SPLASH = 24;
+Particle parts[MAX_P];
+Droplet drops[MAX_DROPS];
+Splash splashes[MAX_SPLASH];
+int nParts = 0, nDrops = 0;
+Kind fxKind = K_NONE;
+int fxLevel = -1;
+bool fxDay = true;
+bool fxDusk = false;  // tints clouds and fog warm
+float flash = 0;
+uint32_t nextFlash = 0, nextShoot = 0;
+float shootX = -1, shootY = 0;
+
+// cloud and fog drift: 1 = the old speed (about 15 km/h of wind); negative drifts right to left.
+// The screen is taken to face north, so a westerly (from 270 degrees) carries clouds to the right.
+float windMul = 1;
+void setWind(const Weather &w) {
+  if (isnan(w.wind)) {
+    windMul = 1;
+    return;
+  }
+  float m = constrain(w.wind / 15.0f, 0.25f, 4.0f);
+  windMul = (!isnan(w.windDir) && sinf(w.windDir * DEG_TO_RAD) > 0) ? -m : m;  // from the east: leftwards
+}
+
+float frand(float a, float b) { return a + (b - a) * (esp_random() / 4294967295.0f); }
+
+// ---- clouds: each one is rendered once, when it appears, into its own sprite -------------
+// A cumulus: a flat base, three or four puffs along it and one or two bigger ones on top. Each texel
+// holds coverage (high byte) and shade (low byte, 0 = lit top .. 255 = shaded underside); colour is
+// picked from a light-to-shadow ramp when it is drawn, so the same sprite works by day, dusk and night.
+// Sprites are stored column by column, like the frame buffers, and span 3.6r x 2.2r around the centre.
+static const int MAX_CLOUDS = 8, CLOUD_RMAX = 120;  // sprites take up to 3.6r x 2.2r (top[]/bot[] hold 440)
+static const int CSW = (int)(3.6f * CLOUD_RMAX) + 2, CSH = (int)(2.2f * CLOUD_RMAX) + 2;  // within top[]/bot[]
+CloudSprite clouds[MAX_CLOUDS];
+
+void makeCloud(CloudSprite &c, float r) {
+  if (!c.px) c.px = (uint16_t *)heap_caps_malloc((size_t)CSW * CSH * 2, MALLOC_CAP_SPIRAM);
+  if (!c.px) return;
+  c.w = min(CSW, (int)(3.6f * r));
+  c.h = min(CSH, (int)(2.2f * r));
+  c.cx = c.w / 2;
+  c.cy = (int)(1.5f * r);  // the base sits 0.6r below the centre
+  float lx[6], ly[6], lr[6];
+  int n = 0, nb = 3 + (esp_random() & 1);
+  for (int i = 0; i < nb; i++, n++) {  // along the base
+    lx[n] = (-1 + 2.0f * i / (nb - 1)) * r * frand(0.85f, 1.0f);
+    lr[n] = r * frand(0.5f, 0.7f);
+    ly[n] = 0.6f * r - lr[n] * 0.75f;
+  }
+  int nt = 1 + (esp_random() & 1);
+  for (int i = 0; i < nt; i++, n++) {  // on top
+    lx[n] = nt == 1 ? frand(-0.25f, 0.25f) * r : (i ? frand(0.1f, 0.5f) : frand(-0.5f, -0.1f)) * r;
+    lr[n] = r * (i ? frand(0.6f, 0.8f) : frand(0.8f, 1.0f));
+    ly[n] = -frand(0.2f, 0.4f) * r;
+  }
+  float top = -1.45f * r, bottom = 0.62f * r;
+  for (int x = 0; x < c.w; x++) {
+    float fx = x - c.cx;
+    uint16_t *o = c.px + (size_t)x * c.h;
+    int t = c.h, b = -1;
+    for (int y = 0; y < c.h; y++) {
+      float fy = y - c.cy;
+      float best = 0, ny = 0;
+      for (int j = 0; j < n; j++) {
+        float dx = fx - lx[j], dy = fy - ly[j];
+        float d = 1 - (dx * dx + dy * dy) / (lr[j] * lr[j]);
+        if (d > best) {
+          best = d;
+          ny = dy / lr[j];  // -1 at the top of this puff .. 1 at its bottom
+        }
+      }
+      float base = constrain((0.62f * r - fy) / (0.3f * r), 0.0f, 1.0f);  // flat underside, feathered
+      float cov = constrain(best / 0.75f, 0.0f, 1.0f) * base;             // body fades out over the outer half
+      cov = cov * cov * (3 - 2 * cov);
+      float vert = constrain((fy - top) / (bottom - top), 0.0f, 1.0f);
+      float shade = constrain(0.55f * vert * vert + 0.45f * (0.5f + 0.5f * ny), 0.0f, 1.0f);
+      o[y] = (uint16_t)((uint8_t)(cov * 255) << 8 | (uint8_t)(shade * 255));
+      if (o[y] >= 0x0300) {  // visible
+        t = min(t, y);
+        b = y;
+      }
+    }
+    c.top[x] = t > b ? 1 : t;  // empty column: top > bottom
+    c.bot[x] = t > b ? 0 : b;
+  }
+}
+
+// light-to-shadow colours for clouds; `deeper` (0..255) pushes them towards shadow, for the overcast deck
+void cloudRampFor(Kind k, bool day, bool dusk, uint8_t deeper, uint16_t *ramp) {
+  uint16_t lit, shadow;
+  if (dusk) lit = rgb(255, 212, 190), shadow = rgb(112, 92, 116);
+  else if (!day) lit = rgb(118, 126, 146), shadow = rgb(40, 44, 58);
+  else if (k == K_CLOUDY) lit = rgb(226, 230, 238), shadow = rgb(118, 126, 142);
+  else lit = rgb(252, 253, 255), shadow = rgb(158, 172, 194);
+  lit = mix(lit, shadow, deeper);
+  shadow = mix(shadow, 0, deeper / 2);
+  for (int j = 0; j < 32; j++) ramp[j] = mix(lit, shadow, j * 255 / 31);
+}
+
+// overcast: a nearly unbroken deck of slightly darker clouds painted into the sky once, so it costs
+// nothing per frame; a few lighter clouds drift across it
+CloudSprite deckCloud;
+void drawCloudDeck(bool day, bool dusk) {
+  uint16_t ramp[32];
+  cloudRampFor(K_CLOUDY, day, dusk, 70, ramp);
+  const int rowY[] = {20, 115, 210};
+  for (int row = 0; row < 3; row++)
+    for (float x = frand(-100, -20); x < W + 120; x += frand(150, 200)) {
+      makeCloud(deckCloud, frand(95, CLOUD_RMAX));
+      drawCloud(deckCloud, x, rowY[row] + frand(-15, 15), (uint8_t)frand(195, 235), ramp);
+    }
+}
+
+// draw sprite c centred at (x, y) with overall opacity a, colours from a 32-step lit-to-shadow ramp
+void drawCloud(const CloudSprite &c, float x, float y, uint8_t a, const uint16_t *ramp) {
+  if (!c.px) return;
+  int x0 = (int)x - c.cx, y0 = (int)y - c.cy;
+  for (int i = max(0, -x0); i < c.w && x0 + i < W; i++) {
+    int ya = max(0, y0 + c.top[i]), yb = min(H - 1, y0 + c.bot[i]);
+    if (ya > yb) continue;
+    const uint16_t *s = c.px + (size_t)i * c.h + (ya - y0);
+    markSpan(x0 + i, ya, yb);
+    uint16_t *q = px(fb, x0 + i, ya);
+    for (int yy = ya; yy <= yb; yy++, q++, s++) {
+      uint32_t al = (*s >> 8) * a >> 8;
+      if (al) blendAt(q, ramp[(*s & 0xFF) >> 3], al);
+    }
+  }
+}
+
+void spawn(Particle &p, bool anywhere) {
+  uint32_t r = esp_random() % 10;
+  p.layer = r < 5 ? 0 : (r < 8 ? 1 : 2);  // 50% far, 30% mid, 20% near
+  p.phase = frand(0, 6.28f);
+  switch (fxKind) {
+    case K_RAIN:
+    case K_STORM:
+    case K_DRIZZLE: {
+      bool dz = fxKind == K_DRIZZLE;
+      const float speed[3] = {7, 11, 16}, len[3] = {10, 18, 30};
+      const uint8_t al[3] = {60, 110, 170};
+      p.vy = speed[p.layer] * frand(0.85f, 1.15f) * (dz ? 0.6f : 1);
+      p.vx = -0.16f * p.vy;
+      p.size = len[p.layer] * (dz ? 0.45f : 1);
+      p.alpha = al[p.layer] * (dz ? 0.8f : 1);
+      p.x = frand(0, W + 60);
+      p.y = anywhere ? frand(-20, H) : frand(-60, -5);
+      break;
+    }
+    case K_SNOW: {
+      const float speed[3] = {0.7f, 1.2f, 2.0f}, rad[3] = {1.2f, 2.2f, 5.5f};
+      const uint8_t al[3] = {140, 190, 120};
+      p.vy = speed[p.layer] * frand(0.8f, 1.2f);
+      p.vx = frand(-0.3f, 0.3f);
+      p.size = rad[p.layer] * frand(0.8f, 1.3f);
+      p.alpha = al[p.layer];
+      p.x = frand(-10, W + 10);
+      p.y = anywhere ? frand(-10, H) : frand(-30, -8);
+      break;
+    }
+    case K_FOG:
+      p.size = frand(220, 380);  // band width
+      p.vx = frand(0.15f, 0.45f) * (p.layer + 1) * 0.6f;
+      p.vy = frand(26, 54);  // band height
+      p.alpha = frand(30, 60);
+      p.x = anywhere ? frand(-p.size, W) : windMul >= 0 ? -p.size - frand(0, 60) : W + frand(0, 60);
+      p.y = frand(40, H - 30);
+      break;
+    case K_CLOUDY:
+    case K_PARTLY:  // soft drifting clouds, drawn as a few overlapping soft discs
+      p.size = fxKind == K_CLOUDY ? frand(60, 95) : frand(50, 85);
+      p.vx = frand(0.08f, 0.22f) * (p.layer + 1);
+      p.vy = 0;
+      p.alpha = (fxKind == K_CLOUDY ? frand(150, 200) : frand(130, 175)) * (0.7f + 0.15f * p.layer);  // far: fainter
+      p.x = anywhere ? frand(-120, W + 60) : windMul >= 0 ? -p.size * 1.8f : W + p.size * 1.8f;
+      p.y = frand(60, 210);
+      if (&p - parts < MAX_CLOUDS) makeCloud(clouds[&p - parts], p.size);
+      break;
+    case K_CLEAR:
+      if (!fxDay) {  // stars
+        p.x = frand(0, W);
+        p.y = frand(50, H);
+        p.size = p.layer == 2 ? 1.4f : 0.9f;
+        p.alpha = frand(90, 230);
+        p.vx = p.vy = 0;
+      } else {  // slow warm motes in the sunlight
+        p.x = frand(0, W);
+        p.y = anywhere ? frand(0, H) : H + 5;
+        p.vx = frand(-0.15f, 0.15f);
+        p.vy = frand(-0.25f, -0.05f);
+        p.size = frand(2, 6);
+        p.alpha = frand(14, 34);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+void setEffect(Kind k, int level, bool day) {
+  if (k == fxKind && level == fxLevel && day == fxDay) return;
+  fxKind = k;
+  fxLevel = level;
+  fxDay = day;
+  int n = 0;
+  switch (k) {
+    case K_RAIN: case K_STORM: n = 60 + level * 45; break;
+    case K_DRIZZLE: n = 70 + level * 20; break;
+    case K_SNOW: n = 50 + level * 40; break;
+    case K_FOG: n = 7; break;
+    case K_CLOUDY: n = 3; break;
+    case K_PARTLY: n = 3; break;
+    case K_CLEAR: n = day ? 14 : 80; break;
+    default: n = 0;
+  }
+  nParts = min(n, MAX_P);
+  for (int i = 0; i < nParts; i++) spawn(parts[i], true);
+  nDrops = (k == K_RAIN || k == K_STORM) ? 8 + level * 3 : (k == K_DRIZZLE ? 6 : 0);
+  for (int i = 0; i < nDrops; i++)
+    drops[i] = {frand(10, W - 10), frand(10, H - 10), frand(2.5f, 6.5f), 0, millis() + (uint32_t)frand(2000, 15000)};
+  for (auto &s : splashes) s.live = false;
+  nextFlash = millis() + 3000;
+  nextShoot = millis() + 6000;
+}
+
+void addSplash(float x, float y) {
+  for (auto &s : splashes)
+    if (!s.live) {
+      s = {x, y, millis(), true};
+      return;
+    }
+}
+
+void drawEffect() {
+  uint32_t ms = millis();
+  static uint32_t lastMs = ms;
+  float k = constrain((ms - lastMs) / 40.0f, 0.1f, 3.0f);  // speeds are per 40 ms
+  lastMs = ms;
+  const uint16_t rainC = rgb(185, 210, 255), snowC = rgb(245, 248, 255), fogC = fxDusk ? rgb(226, 204, 198) : rgb(210, 214, 220);
+  // clouds: lit tops and shaded undersides; overcast is greyer, dusk lights them warm from the side
+  uint16_t cloudRamp[32];
+  if (fxKind == K_CLOUDY || fxKind == K_PARTLY) cloudRampFor(fxKind, fxDay, fxDusk, 0, cloudRamp);
+
+  for (int i = 0; i < nParts; i++) {
+    Particle &p = parts[i];
+    switch (fxKind) {
+      case K_RAIN:
+      case K_STORM:
+      case K_DRIZZLE:
+        p.x += p.vx * k;
+        p.y += p.vy * k;
+        streak(p.x, p.y, p.vx / p.vy * p.size, p.size, rainC, p.alpha, p.layer == 2 ? 2 : 1);
+        if (p.y > H - 6 - (2 - p.layer) * 18) {  // nearer drops land lower on the screen
+          if (p.layer >= 1 && fxKind != K_DRIZZLE) addSplash(p.x, p.y);
+          spawn(p, false);
+        }
+        break;
+      case K_SNOW:
+        p.x += (p.vx + sinf(ms / 1100.0f + p.phase) * 0.35f * (p.layer + 1)) * k;
+        p.y += p.vy * k;
+        if (p.layer == 2) softDisc(p.x, p.y, p.size, snowC, p.alpha);  // close flakes: soft bokeh
+        else disc(p.x, p.y, p.size, snowC, p.alpha);
+        if (p.y > H + 8) spawn(p, false);
+        break;
+      case K_FOG: {
+        p.x += p.vx * windMul * k;
+        int y0 = max(0, (int)(p.y - p.vy / 2)), y1 = min(H, (int)(p.y + p.vy / 2));
+        uint8_t prof[64];  // vertical profile of the band
+        int hgt = min(y1 - y0, 64);
+        for (int j = 0; j < hgt; j++) {
+          float v = (y0 + j - p.y) / (p.vy / 2);
+          prof[j] = p.alpha * max(0.0f, 1 - v * v);
+        }
+        for (int x = max(0, (int)p.x); x < min(W, (int)(p.x + p.size)); x++) {
+          float e = min(x - p.x, p.x + p.size - x) / 70.0f;  // soft ends
+          uint32_t em = e >= 1 ? 256 : (uint32_t)(e * 256);
+          if (hgt <= 0) break;
+          markSpan(x, y0, y0 + hgt - 1);
+          uint16_t *q = px(fb, x, y0);
+          for (int j = 0; j < hgt; j++, q++) {
+            uint32_t al = (prof[j] * em) >> 8;
+            if (al) blendAt(q, fogC, al);
+          }
+        }
+        if (windMul >= 0 ? p.x > W : p.x + p.size < 0) spawn(p, false);  // gone off the far side
+        break;
+      }
+      case K_CLOUDY:
+      case K_PARTLY:
+        p.x += p.vx * windMul * k;
+        if (i < MAX_CLOUDS) drawCloud(clouds[i], p.x, p.y, p.alpha, cloudRamp);
+        if (windMul >= 0 ? p.x - p.size * 1.8f > W : p.x + p.size * 1.8f < 0) spawn(p, false);  // off the far side
+        break;
+      case K_CLEAR:
+        if (!fxDay) {
+          float tw = 0.55f + 0.45f * sinf(ms / 650.0f + p.phase * 3);
+          uint8_t a = p.alpha * tw;
+          blend(p.x, p.y, C_WHITE, a);
+          if (p.layer == 2) {
+            blend(p.x + 1, p.y, C_WHITE, a / 3);
+            blend(p.x - 1, p.y, C_WHITE, a / 3);
+            blend(p.x, p.y + 1, C_WHITE, a / 3);
+            blend(p.x, p.y - 1, C_WHITE, a / 3);
+          }
+        } else {
+          p.x += p.vx * k;
+          p.y += p.vy * k;
+          softDisc(p.x, p.y, p.size, rgb(255, 230, 170), p.alpha * (0.6f + 0.4f * sinf(ms / 900.0f + p.phase)));
+          if (p.y < -10 || p.x < -10 || p.x > W + 10) spawn(p, false);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  // splashes: small rings that widen and fade
+  for (auto &s : splashes) {
+    if (!s.live) continue;
+    float age = (ms - s.born) / 300.0f;
+    if (age >= 1) {
+      s.live = false;
+      continue;
+    }
+    float rx = 2 + age * 9, ry = rx * 0.32f;
+    uint8_t a = 150 * (1 - age);
+    for (int j = 0; j < 14; j++) {
+      float an = PI + j * PI / 13;  // upper half of the ring
+      blend(s.x + cosf(an) * rx, s.y + sinf(an) * ry, rainC, a);
+    }
+  }
+
+  // drops on the glass: lens-like body, bright highlight; now and then one slides down
+  for (int i = 0; i < nDrops; i++) {
+    Droplet &d = drops[i];
+    if (ms > d.slideAt) {
+      d.vy = min(d.vy + 0.25f * k, 6.0f);
+      d.y += d.vy * k;
+      streak(d.x, d.y - d.r, 0, min(d.y, 40.0f), rgb(200, 220, 255), 40, 1);  // wet trail
+      if (d.y > H + 10)
+        d = {frand(10, W - 10), frand(-20, H * 0.6f), frand(2.5f, 6.5f), 0, ms + (uint32_t)frand(4000, 20000)};
+    }
+    softDisc(d.x, d.y, d.r + 1, 0, 70);
+    disc(d.x, d.y, d.r, rgb(150, 175, 210), 60);
+    disc(d.x - d.r * 0.35f, d.y - d.r * 0.35f, max(1.0f, d.r * 0.28f), C_WHITE, 200);  // highlight
+    blend(d.x + d.r * 0.4f, d.y + d.r * 0.6f, rgb(220, 235, 255), 120);
+  }
+
+  // shooting star on clear nights
+  if (fxKind == K_CLEAR && !fxDay) {
+    if (shootX < 0 && ms > nextShoot) {
+      shootX = frand(W * 0.3f, W);
+      shootY = frand(50, 140);
+      nextShoot = ms + (uint32_t)frand(9000, 25000);
+    }
+    if (shootX >= 0) {
+      shootX -= 14 * k;
+      shootY += 5 * k;
+      streak(shootX, shootY, -50, 18, C_WHITE, 220, 1);
+      if (shootX < -60 || shootY > H) shootX = -1;
+    }
+  }
+
+  // lightning: a bright flash that fades, with a flicker
+  if (fxKind == K_STORM) {
+    if (ms > nextFlash) {
+      flash = 1;
+      nextFlash = ms + 4000 + esp_random() % 11000;
+    }
+    if (flash > 0.02f) {
+      uint32_t a = 150 * flash;
+      uint16_t fc = rgb(210, 215, 255);
+      for (size_t i = 0; i < (size_t)W * H; i++) fb[i] = mix(fb[i], fc, a);
+      fullDirty[dirty == dirtyMap[0] ? 0 : 1] = true;
+      flash *= powf(0.78f, k);
+      if (flash < 0.3f && flash > 0.25f && (esp_random() & 1)) flash = 0.8f;  // second strike
+    }
+  }
+}
+
+// ---- screen ------------------------------------------------------------------------------
+void drawWifiBars(int right, int baseline, int bars) {  // four bars like ticker32
+  for (int i = 0; i < 4; i++) {
+    int h = 6 + i * 4, x = right - (4 - i) * 7 + 2;
+    for (int y = baseline - h; y < baseline; y++)
+      for (int xx = x; xx < x + 4; xx++) blend(xx, y, C_WHITE, i < bars ? 255 : 70);
+  }
+}
+
+int drawTemp(const AAFont &f, float t, int x, int baseline, uint16_t c, Align a) {
+  char b[12];
+  if (isnan(t)) strcpy(b, "--");
+  else snprintf(b, sizeof b, "%d°", (int)lroundf(t));
+  return drawTextS(f, b, x, baseline, c, a);
+}
+
+void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, int bars) {
+  memset(fgA, 0, (size_t)W * H);
+  fgMode = true;
+  // top bar: weekday + time left, Wi-Fi bars right
+  char buf[40];
+  if (timeValid()) {
+    char wd[4];
+    strftime(wd, sizeof wd, "%a", &lt);
+    int h12 = lt.tm_hour % 12;
+    snprintf(buf, sizeof buf, "%s  %d:%02d%s", wd, h12 ? h12 : 12, lt.tm_min, lt.tm_hour >= 12 ? "pm" : "am");
+    drawTextS(fTop, buf, LEFT_X, 50, C_WHITE);
+  } else {
+    drawTextS(fTop, wifiUp ? "Syncing time..." : "Connecting...", LEFT_X, 50, rgb(220, 220, 220));
+  }
+  drawWifiBars(RIGHT_X, 49, bars);
+
+  // left: icon with the conditions and the next change under it; right: the temperature
+  // until the first forecast arrives only the top bar is shown, over the cycling effects
+  bool preview = previewCode != -2;
+  if (!w.ok && !preview) {
+    fgMode = false;
+    return;
+  }
+  drawIconAt(ICON_IMGS[code >= 0 ? iconFor(code, day) : ICON_NOT_AVAILABLE], LEFT_X, ICON_Y);
+  drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 4, 186, C_WHITE, RIGHT);
+  drawTextS(fCond, describe(code), LEFT_X, 194, C_WHITE);
+  drawTextS(fSub, preview ? "Preview" : w.change, LEFT_X, 221, rgb(222, 230, 245));
+
+  // bottom band: overnight low left of the divider, the next day's high right of it;
+  // small icon on the left edge with the temperature just after it
+  const uint16_t cool = rgb(160, 205, 255), warm = rgb(255, 200, 130);
+  const int GAP = 12;  // between the small icon and its temperature
+  for (int i = 0; i < 2; i++) {
+    int x0 = i == 0 ? LEFT_X : HALF + PAD;
+    drawText(fLabel, i == 0 ? "OVERNIGHT" : (w.ok && w.highIsToday ? "TODAY" : "TOMORROW"), x0, BAND_TOP + 40,
+             i == 0 ? cool : warm);
+    int c = i == 0 ? w.lowCode : w.highCode;
+    int tx = x0;
+    if (w.ok && c >= 0) {
+      const IconImg &ic = SMALL_IMGS[iconFor(c, i == 1)];
+      drawIconAt(ic, x0, BAND_TOP + 81);
+      tx += ic.w + GAP;
+    }
+    drawTemp(fValue, w.ok ? (i == 0 ? w.low : w.high) : NAN, tx, H - 25, C_WHITE, LEFT);
+  }
+  fgMode = false;
+}
+
+// 0 night, 1 day, 2 dusk (the last DUSK_S before sunset), from the forecast's sunrise and sunset times
+static const int DUSK_S = 90 * 60;
+int dayPhase(const Weather &w, time_t now) {
+  if (!w.nSun) return w.isDay ? 1 : 0;
+  for (int i = 0; i < w.nSun; i++)
+    if (now >= w.rise[i] && now < w.set[i]) return now >= w.set[i] - DUSK_S ? 2 : 1;
+  return 0;
+}
+
+Kind shownKind = K_NONE;
+bool shownDay = true, shownDusk = false, shownLoading = false;
+bool skyDirty = true;
+
+uint32_t tCopy = 0, tFx = 0, tComp = 0, tWait = 0;  // profiling, microseconds
+
+void drawScreen() {
+  time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  Weather w;
+  xSemaphoreTake(weatherLock, portMAX_DELAY);
+  w = weather;
+  xSemaphoreGive(weatherLock);
+  // no forecast yet: cycle through the effects (clear, partly cloudy, cloudy, fog, drizzle, rain, snow, storm)
+  static const int CYCLE[] = {0, 2, 3, 45, 53, 63, 75, 95};
+  bool loading = !w.ok && previewCode == -2;
+  int code = previewCode != -2 ? previewCode : w.ok ? w.code : CYCLE[(millis() / 6000) % 8];
+  int phase = previewDay >= 0       ? previewDay
+              : w.ok                ? dayPhase(w, now)
+              : !timeValid()        ? 1
+              : lt.tm_hour >= NIGHT_END && lt.tm_hour < 20 ? 1 : 0;
+  bool day = phase != 0, dusk = phase == 2;
+  Kind kind = kindOf(code);
+  setWind(w);
+  fxDusk = dusk;
+  bool newBase = false;
+  if (kind != shownKind || day != shownDay || dusk != shownDusk || loading != shownLoading || skyDirty) {
+    buildSky(kind, day, dusk, loading);
+    shownKind = kind;
+    shownDay = day;
+    shownDusk = dusk;
+    shownLoading = loading;
+    skyDirty = false;
+    newBase = true;
+  }
+  setEffect(kind, intensity(code), day);
+
+  // foreground: rebuilt only when something on it changes
+  int bars = !wifiUp ? 0 : wifiRssi > -55 ? 4 : wifiRssi > -65 ? 3 : wifiRssi > -75 ? 2 : 1;
+  uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
+                 (uint32_t)code * 131 + day * 3 + wifiUp;
+  static uint32_t fgKey = 0xFFFFFFFF;
+  if (key != fgKey) {
+    fgKey = key;
+    drawForeground(w, code, day, lt, bars);
+    newBase = true;
+  }
+  const size_t n = (size_t)W * H;
+  if (newBase) {  // base = sky with the foreground on top
+    for (size_t i = 0; i < n; i++) {
+      uint8_t a = fgA[i];
+      base[i] = !a ? sky[i] : a == 255 ? fgC[i] : mix(sky[i], fgC[i], a);
+    }
+    fullDirty[0] = fullDirty[1] = true;
+  }
+
+  // start from base, restoring only what effects drew on last time this buffer was used
+  uint32_t t0 = micros();
+  int bi = fb == fbA ? 0 : 1;
+  dirty = dirtyMap[bi];
+  if (fullDirty[bi]) {
+    memcpy(fb, base, n * 2);
+    fullDirty[bi] = false;
+  } else {
+    for (int ty = 0; ty < TILES_Y; ty++)
+      for (int tx = 0; tx < TILES_X; tx++) {
+        if (!dirty[ty * TILES_X + tx]) continue;
+        int y0 = ty * TS, rows = min(TS, H - y0);
+        for (int x = tx * TS; x < min(W, tx * TS + TS); x++) memcpy(px(fb, x, y0), px(base, x, y0), rows * 2);
+      }
+  }
+  memset(dirty, 0, TILES_X * TILES_Y);
+  uint32_t t1 = micros();
+  // clouds, fog and stars go behind the icon and text; rain, snow and drops go in front
+  bool behind = kind == K_CLOUDY || kind == K_PARTLY || kind == K_FOG || kind == K_CLEAR;
+  underMode = behind;
+  uint32_t t2 = micros();
+  uint32_t t3 = micros();
+  drawEffect();
+  underMode = false;
+  uint32_t t4 = micros();
+  tCopy += t1 - t0;
+  tFx += (t2 - t1) + (t4 - t3);
+  tComp += t3 - t2;
+  present();
+  tWait += micros() - t4;
+}
+
+// ---- overnight mode + long-press wake ----------------------------------------------------
+uint8_t touchAddr = 0;
+int forceNight = -1;  // -1 auto, 0 off, 1 on (serial "M")
+uint32_t wakeUntil = 0;
+
+bool overnightNow() {
+  if (forceNight >= 0) return forceNight == 1;
+  if (!timeValid()) return false;
+  time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  return lt.tm_hour >= NIGHT_START || lt.tm_hour < NIGHT_END;
+}
+
+bool touched() {  // FT3168 and CST820 both report the number of touch points in register 0x02
+  if (!touchAddr) return false;
+  Wire.beginTransmission(touchAddr);
+  Wire.write(0x02);
+  if (Wire.endTransmission(false) != 0) return false;  // CST820 doesn't answer while asleep
+  if (Wire.requestFrom(touchAddr, (uint8_t)1) != 1) return false;
+  return (Wire.read() & 0x0F) > 0;
+}
+
+void pollTouch() {
+  static uint32_t lastPoll = 0, downSince = 0;
+  if (millis() - lastPoll < 30) return;
+  lastPoll = millis();
+  if (touched()) {
+    if (!downSince) downSince = millis();
+    if (millis() - downSince >= HOLD_MS && (long)(millis() - wakeUntil) > 0) {
+      wakeUntil = millis() + WAKE_MS;
+      USBSerial.println("touch: long press, awake");
+    }
+  } else {
+    downSince = 0;
+  }
+}
+
+void updateMode() {
+  bool dim = overnightNow() && (long)(millis() - wakeUntil) >= 0;
+  static bool wasDim = false;
+  if (dim != wasDim) {
+    wasDim = dim;
+    USBSerial.printf("mode: %s\n", dim ? "overnight (dim, black and white)" : "normal");
+  }
+  monoFrame = dim;
+  wantBrightness = dim ? NIGHT_BRIGHTNESS : BRIGHTNESS;
+}
+
+// ---- serial -----------------------------------------------------------------
+void sendScreenshot() {
+  xSemaphoreTake(bufferFree, portMAX_DELAY);  // fbOut now holds the last frame sent
+  USBSerial.printf("SHOT %d %d\n", W, H);
+  static uint16_t row[W];
+  for (int y = 0; y < H; y++) {  // send in landscape order
+    for (int x = 0; x < W; x++) row[x] = *px(fbOut, x, y);
+    const uint8_t *p = (const uint8_t *)row;
+    size_t left = sizeof row;
+    while (left) {
+      size_t n = USBSerial.write(p, left);
+      if (!n) delay(1);
+      p += n;
+      left -= n;
+    }
+  }
+  USBSerial.flush();
+  xSemaphoreGive(bufferFree);
+}
+
+String line;
+void pollSerial() {
+  while (USBSerial.available()) {
+    char c = USBSerial.read();
+    if (c == '\n' || c == '\r') {
+      if (line.length() > 1 && line[0] == 'T') {
+        time_t e = (time_t)atoll(line.c_str() + 1);
+        if (e > 1735689600) {
+          setSystemTime(e);
+          writeRtc(e);
+          USBSerial.printf("OK %lld\n", (long long)rtcEpoch());
+        } else {
+          USBSerial.println("ERR bad time");
+        }
+      } else if (line == "?") {
+        USBSerial.printf("NOW %lld RTC %lld WIFI %s %ddBm NTP %lld WEATHER %s code %d %s now %.1f low %.1f high %.1f wind %.0f from %.0f drift %.2f\n",
+                         (long long)time(nullptr), (long long)rtcEpoch(), wifiUp ? "up" : "down", wifiRssi,
+                         (long long)lastNtp, weather.ok ? "ok" : "none", weather.code, weather.isDay ? "day" : "night",
+                         weather.now, weather.low, weather.high, weather.wind, weather.windDir, windMul);
+      } else if (line.length() && line[0] == 'W') {
+        previewCode = line.length() > 1 ? line.substring(1).toInt() : -2;
+        USBSerial.printf("preview code %d\n", previewCode);
+      } else if (line == "N" || line == "D" || line == "E" || line == "A") {
+        previewDay = line == "A" ? -1 : line == "E" ? 2 : line == "D";
+      } else if (line == "M") {
+        forceNight = forceNight == 1 ? 0 : 1;
+        wakeUntil = 0;
+        USBSerial.printf("overnight mode preview %s\n", forceNight ? "on" : "off");
+      } else if (line == "S") {
+        sendScreenshot();
+      }
+      line = "";
+    } else if (line.length() < 32) {
+      line += c;
+    }
+  }
+}
+
+bool i2cPresent(uint8_t addr) {
+  Wire.beginTransmission(addr);
+  return Wire.endTransmission() == 0;
+}
+
+void setup() {
+  USBSerial.begin(115200);
+  setenv("TZ", TZ_NZ, 1);
+  tzset();
+
+  bool rtcOk = rtc.begin(Wire, IIC_SDA, IIC_SCL);  // also starts Wire on the board's I2C pins
+  time_t r = rtcOk ? rtcEpoch() : 0;
+  if (r) setSystemTime(r);  // run from the RTC until NTP answers
+
+  bool v2 = i2cPresent(TOUCH_CST820) && !i2cPresent(TOUCH_FT3168);
+  touchAddr = v2 ? TOUCH_CST820 : TOUCH_FT3168;
+  if (v2)
+    display = new Arduino_CO5300(bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT, 16, 0, 0, 0);
+  else
+    display = new Arduino_SH8601(bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT);
+  if (!display->begin(QSPI_HZ)) USBSerial.println("display init failed");
+  display->fillScreen(0);
+  display->setBrightness(BRIGHTNESS);
+  panelColOffset = v2 ? 16 : 0;
+  if (!panelBegin()) USBSerial.println("panel sender init failed");
+
+  size_t bytes = (size_t)W * H * 2;
+  fb = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
+  fbOut = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
+  sky = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
+  fgC = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
+  fgA = (uint8_t *)heap_caps_aligned_alloc(16, bytes / 2, MALLOC_CAP_SPIRAM);
+  base = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
+  fbA = fb;
+  if (!fb || !fbOut || !sky || !fgC || !fgA || !base) USBSerial.println("out of PSRAM for frame buffers");
+  USBSerial.printf("weather32: board %s, RTC %s\n", v2 ? "V2 (CO5300)" : "original (SH8601)", rtcOk ? "ok" : "MISSING");
+
+  bufferFree = xSemaphoreCreateBinary();
+  frameReady = xSemaphoreCreateBinary();
+  xSemaphoreGive(bufferFree);
+  xTaskCreatePinnedToCore(flushTask, "flush", 4096, nullptr, 3, nullptr, 0);
+
+  sntp_set_time_sync_notification_cb(onNtpSync);
+  configTzTime(TZ_NZ, "pool.ntp.org", "time.google.com");  // re-syncs hourly
+
+  weatherLock = xSemaphoreCreateMutex();
+  // core 1, sharing time with the drawing loop: core 0 is kept busy sending frames
+  xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 1);
+}
+
+void loop() {
+  pollSerial();
+  if (ntpSynced) {  // keep the RTC in step with internet time
+    ntpSynced = false;
+    lastNtp = time(nullptr);
+    writeRtc(lastNtp);
+    USBSerial.printf("ntp: synced %lld\n", (long long)lastNtp);
+  }
+  pollTouch();
+  updateMode();
+
+  uint32_t t0 = micros();
+  drawScreen();  // every frame: the effects are always moving
+  static uint32_t drawUs = 0, frames = 0;
+  drawUs += micros() - t0;
+  frames++;
+
+  static uint32_t fpsAt = millis(), sentAt = 0, flushAt = 0;
+  if (millis() - fpsAt >= 10000) {
+    uint32_t n = framesSent - sentAt;
+    float f = max(frames, (uint32_t)1) * 1000.0f;
+    USBSerial.printf("fps: %.1f  (frame %.1f ms: restore %.1f, effects %.1f, (unused) %.1f, waiting %.1f; send %.1f ms)\n",
+                     n * 1000.0f / (millis() - fpsAt), drawUs / f, tCopy / f, tFx / f, tComp / f, tWait / f,
+                     (flushUsTotal - flushAt) / 1000.0f / max(n, (uint32_t)1));
+    tCopy = tFx = tComp = tWait = 0;
+    sentAt = framesSent;
+    flushAt = flushUsTotal;
+    drawUs = frames = 0;
+    fpsAt = millis();
+  }
+}
