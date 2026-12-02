@@ -1195,7 +1195,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     return;
   }
   drawIconAt(ICON_IMGS[code >= 0 ? iconFor(code, day) : ICON_NOT_AVAILABLE], LEFT_X, ICON_Y);
-  drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 7, 186, C_WHITE, RIGHT);  // +7: the degree ring lines up with the Wi-Fi bars
+  drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 7, 184, C_WHITE, RIGHT);  // +7: the degree ring lines up with the Wi-Fi bars
   drawTextS(fCond, describe(code), LEFT_X, 194, C_WHITE);
   // the next change, then the wind: "Clear skies from 1am. [wind] 23 km/h ↘", the arrow pointing the way
   // it blows; the unit, then the wind, are left out if the line would be too wide
