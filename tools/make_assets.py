@@ -23,6 +23,7 @@ SVG_URL = "https://raw.githubusercontent.com/basmilius/weather-icons/v2.0.0/desi
 
 ICON_SIZE = 150  # rendered box; icons have their own padding inside it
 SMALL_SIZE = 66  # small icons in the bottom panels
+BIG_SCALE = {"clear-day": 0.84}  # big icons drawn smaller in their box: the sun fills it edge to edge
 ICONS = [
     "clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night", "overcast",
     "fog-day", "fog-night", "drizzle", "sleet", "rain", "snow",
@@ -79,9 +80,11 @@ def make_icons():
           if not os.path.exists(svg):
               urllib.request.urlretrieve(SVG_URL.format(name), svg)
           with tempfile.NamedTemporaryFile(suffix=".png") as png:
-              subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), svg, "-o", png.name],
+              s = size if prefix else round(size * BIG_SCALE.get(name, 1))
+              subprocess.run(["rsvg-convert", "-w", str(s), "-h", str(s), svg, "-o", png.name],
                              check=True)
-              im = Image.open(png.name).convert("RGBA")
+              im = Image.new("RGBA", (size, size))  # centred in the full box
+              im.paste(Image.open(png.name).convert("RGBA"), ((size - s) // 2, (size - s) // 2))
           bbox = im.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
           im = im.crop(bbox)
           w, h = im.size

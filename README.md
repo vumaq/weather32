@@ -2,9 +2,15 @@
 
 Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
 
-![The display in 20 kinds of weather, by day, at dusk and at night](docs/screenshots.png)
+<table>
+<tr><td align="center"><img src="docs/screenshots/day-clear.png" width="220" alt="Clear · day"><br><sub>Clear · day</sub></td><td align="center"><img src="docs/screenshots/day-partly-cloudy.png" width="220" alt="Partly cloudy · day"><br><sub>Partly cloudy · day</sub></td><td align="center"><img src="docs/screenshots/day-overcast.png" width="220" alt="Overcast · day"><br><sub>Overcast · day</sub></td><td align="center"><img src="docs/screenshots/day-fog.png" width="220" alt="Fog · day"><br><sub>Fog · day</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/day-drizzle.png" width="220" alt="Drizzle · day"><br><sub>Drizzle · day</sub></td><td align="center"><img src="docs/screenshots/day-rain.png" width="220" alt="Rain · day"><br><sub>Rain · day</sub></td><td align="center"><img src="docs/screenshots/day-snow.png" width="220" alt="Snow · day"><br><sub>Snow · day</sub></td><td align="center"><img src="docs/screenshots/day-thunderstorm.png" width="220" alt="Thunderstorm · day"><br><sub>Thunderstorm · day</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/dusk-clear.png" width="220" alt="Clear · dusk"><br><sub>Clear · dusk</sub></td><td align="center"><img src="docs/screenshots/dusk-partly-cloudy.png" width="220" alt="Partly cloudy · dusk"><br><sub>Partly cloudy · dusk</sub></td><td align="center"><img src="docs/screenshots/dusk-overcast.png" width="220" alt="Overcast · dusk"><br><sub>Overcast · dusk</sub></td><td align="center"><img src="docs/screenshots/dusk-rain.png" width="220" alt="Rain · dusk"><br><sub>Rain · dusk</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/night-clear.png" width="220" alt="Clear · night"><br><sub>Clear · night</sub></td><td align="center"><img src="docs/screenshots/night-partly-cloudy.png" width="220" alt="Partly cloudy · night"><br><sub>Partly cloudy · night</sub></td><td align="center"><img src="docs/screenshots/night-overcast.png" width="220" alt="Overcast · night"><br><sub>Overcast · night</sub></td><td align="center"><img src="docs/screenshots/night-fog.png" width="220" alt="Fog · night"><br><sub>Fog · night</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/night-heavy-rain.png" width="220" alt="Heavy rain · night"><br><sub>Heavy rain · night</sub></td><td align="center"><img src="docs/screenshots/night-heavy-snow.png" width="220" alt="Heavy snow · night"><br><sub>Heavy snow · night</sub></td><td align="center"><img src="docs/screenshots/night-thunderstorm.png" width="220" alt="Thunderstorm · night"><br><sub>Thunderstorm · night</sub></td><td align="center"><img src="docs/screenshots/dusk-snow.png" width="220" alt="Snow · dusk"><br><sub>Snow · dusk</sub></td></tr>
+</table>
 
-- **Now:** current temperature, conditions, and the next notable change ("Clearing at 5pm", "Rain from 9pm")
+- **Now:** current temperature, conditions, the next notable change and the wind ("Clear skies from 1am, NW 23 km/h")
 - **Overnight:** the lowest temperature between 10pm and 7am, with an icon for the night's weather
 - **Tomorrow:** the high for the day after that night (shows "Today" between midnight and 7am), with its icon
 - **Full-screen effects** over a sky that matches the weather: layered rain with splashes and drops,
@@ -14,7 +20,7 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
 - **While loading:** until the first forecast arrives only the time is shown, over a cycle of the weather effects
 - **Top bar:** weekday and time on the left, Wi-Fi bars on the right; landscape layout
 - [Meteocons](https://github.com/basmilius/weather-icons) icons and the [Inter](https://rsms.me/inter/) typeface, anti-aliased
-- **Overnight (10pm–7am):** dims and goes black and white. Hold a finger on the screen for about a second to wake it for 2 minutes.
+- **Full brightness from 5am to 11pm. Overnight (11pm–5am)** it dims and goes black and white. Hold a finger on the screen for about a second to wake it for 2 minutes.
 - Smooth animation: double-buffered, drawing on one core while the other streams frames to the panel over DMA
   (about 50 fps with rain); only the parts the effects touched are redrawn each frame
 
@@ -22,7 +28,9 @@ Weather comes from [Open-Meteo](https://open-meteo.com/) (no API key), refreshed
 Time comes from NTP and is kept in the board's PCF85063 RTC, so it's right after a restart even without Wi-Fi.
 Works on the original board (SH8601 panel, FT3168 touch) and the V2 board (CO5300, CST820); it detects which one at start-up.
 
-Location and time zone are set at the top of `weather32/weather32.ino` (Christchurch, NZ by default).
+The location is `LATITUDE` and `LONGITUDE` in `weather32/secrets.h` (Christchurch, NZ if left out), and so are the
+units: `TEMP_UNIT` (`"celsius"` or `"fahrenheit"`) and `WIND_UNIT` (`"kmh"`, `"mph"`, `"ms"` or `"kn"`).
+The time zone is `TZ_NZ` at the top of `weather32/weather32.ino`.
 
 ## Build and flash
 
@@ -36,7 +44,7 @@ Location and time zone are set at the top of `weather32/weather32.ino` (Christch
 2. SensorLib from Waveshare: copy `SensorLib` from
    [waveshareteam/ESP32-S3-Touch-AMOLED-1.8](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.8) `examples/arduino/libraries/`
    into a `libraries/` folder here (it's ignored by git).
-3. Wi-Fi: copy `weather32/secrets.example.h` to `weather32/secrets.h` and fill it in (2.4 GHz networks only).
+3. Wi-Fi and location: copy `weather32/secrets.example.h` to `weather32/secrets.h` and fill it in (2.4 GHz networks only).
 4. Compile and flash:
    ```sh
    arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" \

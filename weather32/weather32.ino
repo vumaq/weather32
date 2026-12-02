@@ -34,17 +34,34 @@
 #include "SensorPCF85063.hpp"
 #include "pin_config.h"
 #include "types.h"
-#include "secrets.h"  // WIFI_SSID, WIFI_PASS (not in git, see secrets.example.h)
+#include "secrets.h"  // WIFI_SSID, WIFI_PASS, optional LATITUDE/LONGITUDE (not in git, see secrets.example.h)
 #include "icons.h"
 #include "fonts.h"
 
 // ---- settings -------------------------------------------------------------
 static const char *TZ_NZ = "NZST-12NZDT,M9.5.0,M4.1.0/3";
-static const char *LATITUDE = "-43.5321";  // Christchurch
-static const char *LONGITUDE = "172.6362";
-static const int NIGHT_START = 22, NIGHT_END = 7;  // overnight low window + dim mode, local hours
+// forecast location: set LATITUDE and LONGITUDE in secrets.h, otherwise Christchurch, NZ
+#ifndef LATITUDE
+#define LATITUDE "-43.5321"
+#endif
+#ifndef LONGITUDE
+#define LONGITUDE "172.6362"
+#endif
+// units (Open-Meteo names): TEMP_UNIT "celsius" or "fahrenheit"; WIND_UNIT "kmh", "mph", "ms" or "kn"
+#ifndef TEMP_UNIT
+#define TEMP_UNIT "celsius"
+#endif
+#ifndef WIND_UNIT
+#define WIND_UNIT "kmh"
+#endif
+static const bool FAHRENHEIT = !strcmp(TEMP_UNIT, "fahrenheit");
+// km/h -> WIND_UNIT, and the label shown after the speed
+static const float WIND_PER_KMH = !strcmp(WIND_UNIT, "mph") ? 0.6214f : !strcmp(WIND_UNIT, "ms") ? 0.2778f : !strcmp(WIND_UNIT, "kn") ? 0.54f : 1;
+static const char *WIND_LABEL = !strcmp(WIND_UNIT, "mph") ? "mph" : !strcmp(WIND_UNIT, "ms") ? "m/s" : !strcmp(WIND_UNIT, "kn") ? "kn" : "km/h";
+static const int NIGHT_START = 22, NIGHT_END = 7;  // overnight low window, local hours
+static const int DIM_START = 23, DIM_END = 5;      // dim black-and-white mode; full brightness 5am-11pm
 static const uint32_t WEATHER_EVERY_MS = 15UL * 60 * 1000;
-static const uint8_t BRIGHTNESS = 200;
+static const uint8_t BRIGHTNESS = 255;
 static const uint8_t NIGHT_BRIGHTNESS = 18;       // overnight, black and white
 static const uint32_t WAKE_MS = 2UL * 60 * 1000;  // long press wakes it this long
 static const uint32_t HOLD_MS = 900;              // how long counts as a long press
@@ -429,7 +446,8 @@ bool fetchWeather(Weather &w) {
   String url = String("https://api.open-meteo.com/v1/forecast?latitude=") + LATITUDE + "&longitude=" + LONGITUDE +
                "&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,is_day"
                "&daily=temperature_2m_max,weather_code,sunrise,sunset"
-               "&timezone=Pacific%2FAuckland&timeformat=unixtime&past_days=1&forecast_days=3";
+               "&timezone=auto&timeformat=unixtime&past_days=1&forecast_days=3"
+               "&temperature_unit=" TEMP_UNIT "&wind_speed_unit=" WIND_UNIT;
   NetworkClientSecure client;
   client.setInsecure();            // public weather data only; nothing private is sent
   client.setHandshakeTimeout(15);  // seconds; a stalled server must not block the weather forever
@@ -761,7 +779,7 @@ void setWind(const Weather &w) {
     windMul = 1;
     return;
   }
-  float m = constrain(w.wind / 15.0f, 0.25f, 4.0f);
+  float m = constrain(w.wind / WIND_PER_KMH / 15.0f, 0.25f, 4.0f);
   windMul = (!isnan(w.windDir) && sinf(w.windDir * DEG_TO_RAD) > 0) ? -m : m;  // from the east: leftwards
 }
 
@@ -803,17 +821,18 @@ void makeCloud(CloudSprite &c, float r) {
     int t = c.h, b = -1;
     for (int y = 0; y < c.h; y++) {
       float fy = y - c.cy;
-      float best = 0, ny = 0;
+      float best = 0, sum = 0, ny = 0;  // puffs add up, so they merge with no notch where they meet
       for (int j = 0; j < n; j++) {
         float dx = fx - lx[j], dy = fy - ly[j];
         float d = 1 - (dx * dx + dy * dy) / (lr[j] * lr[j]);
+        if (d > 0) sum += d * d;
         if (d > best) {
           best = d;
           ny = dy / lr[j];  // -1 at the top of this puff .. 1 at its bottom
         }
       }
       float base = constrain((0.62f * r - fy) / (0.3f * r), 0.0f, 1.0f);  // flat underside, feathered
-      float cov = constrain(best / 0.75f, 0.0f, 1.0f) * base;             // body fades out over the outer half
+      float cov = constrain(sum / 0.5f, 0.0f, 1.0f) * base;               // body fades out over the outer part
       cov = cov * cov * (3 - 2 * cov);
       float vert = constrain((fy - top) / (bottom - top), 0.0f, 1.0f);
       float shade = constrain(0.55f * vert * vert + 0.45f * (0.5f + 0.5f * ny), 0.0f, 1.0f);
@@ -902,10 +921,10 @@ void spawn(Particle &p, bool anywhere) {
       break;
     }
     case K_FOG:
-      p.size = frand(220, 380);  // band width
+      p.size = frand(280, 460);  // band width
       p.vx = frand(0.15f, 0.45f) * (p.layer + 1) * 0.6f;
-      p.vy = frand(26, 54);  // band height
-      p.alpha = frand(30, 60);
+      p.vy = frand(70, 120);  // band height
+      p.alpha = frand(30, 50);
       p.x = anywhere ? frand(-p.size, W) : windMul >= 0 ? -p.size - frand(0, 60) : W + frand(0, 60);
       p.y = frand(40, H - 30);
       break;
@@ -950,7 +969,7 @@ void setEffect(Kind k, int level, bool day) {
     case K_RAIN: case K_STORM: n = 60 + level * 45; break;
     case K_DRIZZLE: n = 70 + level * 20; break;
     case K_SNOW: n = 50 + level * 40; break;
-    case K_FOG: n = 7; break;
+    case K_FOG: n = 9; break;
     case K_CLOUDY: n = 3; break;
     case K_PARTLY: n = 3; break;
     case K_CLEAR: n = day ? 14 : 80; break;
@@ -1008,15 +1027,16 @@ void drawEffect() {
       case K_FOG: {
         p.x += p.vx * windMul * k;
         int y0 = max(0, (int)(p.y - p.vy / 2)), y1 = min(H, (int)(p.y + p.vy / 2));
-        uint8_t prof[64];  // vertical profile of the band
-        int hgt = min(y1 - y0, 64);
+        uint8_t prof[128];  // vertical profile of the band: a soft bell, no hard top or bottom
+        int hgt = min(y1 - y0, 128);
         for (int j = 0; j < hgt; j++) {
           float v = (y0 + j - p.y) / (p.vy / 2);
-          prof[j] = p.alpha * max(0.0f, 1 - v * v);
+          float u = max(0.0f, 1 - v * v);
+          prof[j] = p.alpha * u * u;
         }
         for (int x = max(0, (int)p.x); x < min(W, (int)(p.x + p.size)); x++) {
-          float e = max(0.0f, min(x - p.x, p.x + p.size - x) / 70.0f);  // soft ends (x can start just left of p.x)
-          uint32_t em = e >= 1 ? 256 : (uint32_t)(e * 256);
+          float e = max(0.0f, min(x - p.x, p.x + p.size - x) / (p.size * 0.45f));  // long soft ends (x can start just left of p.x)
+          uint32_t em = e >= 1 ? 256 : (uint32_t)(e * e * (3 - 2 * e) * 256);
           if (hgt <= 0) break;
           markSpan(x, y0, y0 + hgt - 1);
           uint16_t *q = px(fb, x, y0);
@@ -1161,9 +1181,27 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     return;
   }
   drawIconAt(ICON_IMGS[code >= 0 ? iconFor(code, day) : ICON_NOT_AVAILABLE], LEFT_X, ICON_Y);
-  drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 4, 186, C_WHITE, RIGHT);
+  drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 7, 186, C_WHITE, RIGHT);  // +7: the degree ring lines up with the Wi-Fi bars
   drawTextS(fCond, describe(code), LEFT_X, 194, C_WHITE);
-  drawTextS(fSub, w.change, LEFT_X, 221, rgb(222, 230, 245));
+  // the next change, running on into the wind: "Clear skies from 1am, NW 23 km/h"; the unit, then the
+  // wind, are left out if the line would be too wide
+  char line[80];
+  strlcpy(line, w.change, sizeof line);
+  if (!isnan(w.wind)) {
+    static const char *DIRS[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    int sp = (int)lroundf(w.wind);
+    const char *dir = isnan(w.windDir) ? "" : DIRS[(int)lroundf(fmodf(w.windDir + 360, 360) / 45) % 8];
+    char full[80], bare[80];
+    if (sp < 1) snprintf(full, sizeof full, "%s, calm", w.change), strlcpy(bare, full, sizeof bare);
+    else {
+      snprintf(full, sizeof full, "%s, %s%s%d %s", w.change, dir, *dir ? " " : "", sp, WIND_LABEL);
+      snprintf(bare, sizeof bare, "%s, %s%s%d", w.change, dir, *dir ? " " : "", sp);
+    }
+    const int room = RIGHT_X - LEFT_X;
+    if (textWidth(fSub, full) <= room) strlcpy(line, full, sizeof line);
+    else if (textWidth(fSub, bare) <= room) strlcpy(line, bare, sizeof line);
+  }
+  drawTextS(fSub, line, LEFT_X, 221, rgb(222, 230, 245));
 
   // bottom band: overnight low left of the divider, the next day's high right of it;
   // small icon on the left edge with the temperature just after it
@@ -1197,18 +1235,18 @@ int dayPhase(const Weather &w, time_t now) {
 // serial "W" previews: sample temperatures, overnight/tomorrow and a next-change line that suit the
 // previewed weather, so each preview looks like a real forecast; phase previews also pick a fitting time
 void previewSample(Weather &w, struct tm &lt, int code, int phase) {
-  struct S { int code; float now, low, high; int lowCode, highCode; const char *change; };
+  struct S { int code; float now, low, high; int lowCode, highCode; const char *change; float wind; };
   static const S SAMPLES[] = {
-      {0, 24, 11, 26, 0, 1, "Clear until tomorrow"},     {1, 22, 10, 23, 1, 2, "Cloud from 6pm"},
-      {2, 19, 9, 21, 2, 1, "Clearing overnight"},           {3, 15, 9, 17, 3, 61, "Rain from 3am"},
-      {45, 9, 5, 16, 45, 1, "Clearing by noon"},         {48, 7, 3, 14, 45, 0, "Clearing at noon"},
-      {51, 13, 9, 16, 3, 2, "Easing at 3pm"},            {53, 13, 9, 15, 61, 3, "Rain from 7pm"},
-      {55, 12, 8, 14, 61, 3, "Easing at 6pm"},           {61, 14, 10, 17, 3, 2, "Easing at 4pm"},
-      {63, 12, 8, 15, 63, 80, "Easing at 4am"},        {65, 11, 8, 13, 63, 61, "Easing at 2am"},
-      {71, 2, -3, 4, 71, 3, "Snow until 9pm"},           {73, 1, -4, 3, 73, 71, "Snow until 3am"},
-      {75, -1, -6, 1, 75, 73, "Heavy snow until 6am"},   {80, 16, 10, 18, 80, 2, "Clearing at 6pm"},
-      {81, 15, 9, 17, 81, 80, "Showers until 8pm"},      {82, 14, 9, 16, 80, 2, "Clearing at 7pm"},
-      {95, 21, 14, 24, 95, 80, "Storms until midnight"}, {96, 20, 13, 22, 95, 81, "Storms until 11pm"},
+      {0, 24, 11, 26, 0, 1, "Clear until tomorrow", 8},     {1, 22, 10, 23, 1, 2, "Cloud from 6pm", 10},
+      {2, 19, 9, 21, 2, 1, "Clearing overnight", 14},           {3, 15, 9, 17, 3, 61, "Rain from 3am", 18},
+      {45, 9, 5, 16, 45, 1, "Clearing by noon", 4},         {48, 7, 3, 14, 45, 0, "Clearing at noon", 3},
+      {51, 13, 9, 16, 3, 2, "Easing at 3pm", 16},            {53, 13, 9, 15, 61, 3, "Rain from 7pm", 18},
+      {55, 12, 8, 14, 61, 3, "Easing at 6pm", 20},           {61, 14, 10, 17, 3, 2, "Easing at 4pm", 20},
+      {63, 12, 8, 15, 63, 80, "Easing at 4am", 26},        {65, 11, 8, 13, 63, 61, "Easing at 2am", 34},
+      {71, 2, -3, 4, 71, 3, "Snow until 9pm", 14},           {73, 1, -4, 3, 73, 71, "Snow until 3am", 18},
+      {75, -1, -6, 1, 75, 73, "Heavy snow until 6am", 28},   {80, 16, 10, 18, 80, 2, "Clearing at 6pm", 22},
+      {81, 15, 9, 17, 81, 80, "Showers until 8pm", 26},      {82, 14, 9, 16, 80, 2, "Clearing at 7pm", 32},
+      {95, 21, 14, 24, 95, 80, "Storms until midnight", 38}, {96, 20, 13, 22, 95, 81, "Storms until 11pm", 40},
   };
   const S *m = &SAMPLES[0];
   for (const S &x : SAMPLES)
@@ -1217,6 +1255,10 @@ void previewSample(Weather &w, struct tm &lt, int code, int phase) {
   w.now = m->now - (phase == 0 ? 5 : phase == 2 ? 2 : 0);  // cooler at night and dusk
   w.low = m->low;
   w.high = m->high;
+  if (FAHRENHEIT)
+    for (float *t : {&w.now, &w.low, &w.high}) *t = *t * 1.8f + 32;
+  w.wind = m->wind * WIND_PER_KMH;
+  w.windDir = 300 - code * 7 % 120;  // westerly to north-westerly
   w.lowCode = m->lowCode;
   w.highCode = m->highCode;
   w.highIsToday = false;
@@ -1328,7 +1370,7 @@ bool overnightNow() {
   time_t now = time(nullptr);
   struct tm lt;
   localtime_r(&now, &lt);
-  return lt.tm_hour >= NIGHT_START || lt.tm_hour < NIGHT_END;
+  return lt.tm_hour >= DIM_START || lt.tm_hour < DIM_END;
 }
 
 bool touched() {  // FT3168 and CST820 both report the number of touch points in register 0x02

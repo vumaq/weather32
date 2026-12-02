@@ -3,3 +3,11 @@
 #pragma once
 static const char *WIFI_SSID = "your-network";
 static const char *WIFI_PASS = "your-password";
+
+// Forecast location (optional: leave these out for Christchurch, NZ)
+#define LATITUDE "-43.5321"
+#define LONGITUDE "172.6362"
+
+// Units (optional: leave these out for Celsius and km/h)
+#define TEMP_UNIT "celsius"  // or "fahrenheit"
+#define WIND_UNIT "kmh"      // or "mph", "ms", "kn"
