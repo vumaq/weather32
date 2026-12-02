@@ -11,8 +11,8 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
 </table>
 
 - **Now:** current temperature, conditions, the next notable change and the wind ("Clear skies from 1am, NW 23 km/h")
-- **Overnight:** the lowest temperature between 10pm and 7am, with an icon for the night's weather
-- **Tomorrow:** the high for the day after that night (shows "Today" between midnight and 7am), with its icon
+- **Tonight's Low:** the lowest temperature between 10pm and 7am, with an icon for the night's weather
+- **Tomorrow's High:** the high for the day after that night ("Today's High" between midnight and 7am), with its icon
 - **Full-screen effects** over a sky that matches the weather: layered rain with splashes and drops,
   drizzle, snow with soft close-up flakes, lightning, drifting fog and shaded cumulus clouds, soft overlapping shafts of sunlight on clear days, twinkling stars and
   shooting stars. Clouds and fog drift with the wind (speed and east/west direction, taking the screen as facing north)
@@ -20,7 +20,9 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
 - **While loading:** until the first forecast arrives only the time is shown, over a cycle of the weather effects
 - **Top bar:** weekday and time on the left, Wi-Fi bars on the right; landscape layout
 - [Meteocons](https://github.com/basmilius/weather-icons) icons and the [Inter](https://rsms.me/inter/) typeface, anti-aliased
-- **Full brightness from 5am to 11pm. Overnight (11pm–5am)** it dims and goes black and white. Hold a finger on the screen for about a second to wake it for 2 minutes.
+- **Brightness:** full by day; at night it fades down over 30 minutes to a dim black and white, and fades back up so it's
+  fully bright again by morning. By default the night is 11pm–5am; it can follow sunset and sunrise instead, or never dim
+  (see `weather32/config.h`). Hold a finger on the screen for about a second to wake it fully for 2 minutes.
 - Smooth animation: double-buffered, drawing on one core while the other streams frames to the panel over DMA
   (about 50 fps with rain); only the parts the effects touched are redrawn each frame
 
@@ -28,9 +30,9 @@ Weather comes from [Open-Meteo](https://open-meteo.com/) (no API key), refreshed
 Time comes from NTP and is kept in the board's PCF85063 RTC, so it's right after a restart even without Wi-Fi.
 Works on the original board (SH8601 panel, FT3168 touch) and the V2 board (CO5300, CST820); it detects which one at start-up.
 
-The location is `LATITUDE` and `LONGITUDE` in `weather32/secrets.h` (Christchurch, NZ if left out), and so are the
-units: `TEMP_UNIT` (`"celsius"` or `"fahrenheit"`) and `WIND_UNIT` (`"kmh"`, `"mph"`, `"ms"` or `"kn"`).
-The time zone is `TZ_NZ` at the top of `weather32/weather32.ino`.
+Settings are in `weather32/config.h`: location, time zone, units (Celsius/Fahrenheit; km/h, mph, m/s or knots) and
+brightness (day and night levels, and whether it dims between set hours, from sunset to sunrise, or never).
+The defaults are Christchurch, NZ, Celsius and km/h, dimming from 11pm to 5am.
 
 ## Build and flash
 
@@ -44,7 +46,8 @@ The time zone is `TZ_NZ` at the top of `weather32/weather32.ino`.
 2. SensorLib from Waveshare: copy `SensorLib` from
    [waveshareteam/ESP32-S3-Touch-AMOLED-1.8](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.8) `examples/arduino/libraries/`
    into a `libraries/` folder here (it's ignored by git).
-3. Wi-Fi and location: copy `weather32/secrets.example.h` to `weather32/secrets.h` and fill it in (2.4 GHz networks only).
+3. Wi-Fi: copy `weather32/secrets.example.h` to `weather32/secrets.h` and fill it in (2.4 GHz networks only).
+   Change anything else in `weather32/config.h`.
 4. Compile and flash:
    ```sh
    arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" \

@@ -34,35 +34,18 @@
 #include "SensorPCF85063.hpp"
 #include "pin_config.h"
 #include "types.h"
-#include "secrets.h"  // WIFI_SSID, WIFI_PASS, optional LATITUDE/LONGITUDE (not in git, see secrets.example.h)
+#include "config.h"   // location, time zone, units, brightness
+#include "secrets.h"  // WIFI_SSID, WIFI_PASS (not in git, see secrets.example.h)
 #include "icons.h"
 #include "fonts.h"
 
 // ---- settings -------------------------------------------------------------
-static const char *TZ_NZ = "NZST-12NZDT,M9.5.0,M4.1.0/3";
-// forecast location: set LATITUDE and LONGITUDE in secrets.h, otherwise Christchurch, NZ
-#ifndef LATITUDE
-#define LATITUDE "-43.5321"
-#endif
-#ifndef LONGITUDE
-#define LONGITUDE "172.6362"
-#endif
-// units (Open-Meteo names): TEMP_UNIT "celsius" or "fahrenheit"; WIND_UNIT "kmh", "mph", "ms" or "kn"
-#ifndef TEMP_UNIT
-#define TEMP_UNIT "celsius"
-#endif
-#ifndef WIND_UNIT
-#define WIND_UNIT "kmh"
-#endif
 static const bool FAHRENHEIT = !strcmp(TEMP_UNIT, "fahrenheit");
 // km/h -> WIND_UNIT, and the label shown after the speed
 static const float WIND_PER_KMH = !strcmp(WIND_UNIT, "mph") ? 0.6214f : !strcmp(WIND_UNIT, "ms") ? 0.2778f : !strcmp(WIND_UNIT, "kn") ? 0.54f : 1;
 static const char *WIND_LABEL = !strcmp(WIND_UNIT, "mph") ? "mph" : !strcmp(WIND_UNIT, "ms") ? "m/s" : !strcmp(WIND_UNIT, "kn") ? "kn" : "km/h";
 static const int NIGHT_START = 22, NIGHT_END = 7;  // overnight low window, local hours
-static const int DIM_START = 23, DIM_END = 5;      // dim black-and-white mode; full brightness 5am-11pm
 static const uint32_t WEATHER_EVERY_MS = 15UL * 60 * 1000;
-static const uint8_t BRIGHTNESS = 255;
-static const uint8_t NIGHT_BRIGHTNESS = 18;       // overnight, black and white
 static const uint32_t WAKE_MS = 2UL * 60 * 1000;  // long press wakes it this long
 static const uint32_t HOLD_MS = 900;              // how long counts as a long press
 #ifndef QSPI_HZ
@@ -121,7 +104,7 @@ uint8_t *dirty = dirtyMap[0];  // map for fb
 SemaphoreHandle_t bufferFree, frameReady;
 uint16_t *volatile frameToSend = nullptr;
 volatile bool monoFrame = false;
-volatile int wantBrightness = BRIGHTNESS;
+volatile int wantBrightness = DAY_BRIGHTNESS;
 volatile uint32_t framesSent = 0, flushUsTotal = 0;
 
 static inline size_t idx(int x, int y) { return (size_t)(W - 1 - x) * NW + y; }
@@ -739,7 +722,8 @@ void buildSky(Kind k, bool day, bool dusk, bool loading) {
       *px(sky, x, y) = rgb(r, g, b);
     }
   }
-  if (!loading && (k == K_CLEAR || k == K_PARTLY)) {  // warm sun glow / cool moon glow behind the icon
+  // warm sun glow / cool moon glow behind the icon (not behind the partly cloudy sun: it greys the sky there)
+  if (!loading && (k == K_CLEAR || (k == K_PARTLY && !day))) {
     uint16_t glow = dusk ? rgb(255, 140, 70) : day ? rgb(255, 196, 90) : rgb(150, 170, 230);
     softDisc(ICON_X, ICON_Y, 130, glow, dusk ? 80 : day ? 70 : 34);
   }
@@ -748,8 +732,8 @@ void buildSky(Kind k, bool day, bool dusk, bool loading) {
   if (!loading) {
     uint16_t bc = k == K_NONE ? C_WHITE : 0;
     int ba = k == K_NONE ? 22 : 90;
-    for (int y = BAND_TOP; y < H; y++) {
-      int a = ba * min(y - BAND_TOP + 1, 10) / 10;
+    for (int y = BAND_TOP - 2; y < H; y++) {  // the background starts 2 px above BAND_TOP; its contents don't move
+      int a = ba * min(y - (BAND_TOP - 2) + 1, 10) / 10;
       for (int x = 0; x < W; x++) blend(x, y, bc, a);
     }
     for (int y = BAND_TOP + 18; y < H - 18; y++) blend(HALF, y, C_WHITE, 45);
@@ -804,8 +788,8 @@ void makeCloud(CloudSprite &c, float r) {
   float lx[6], ly[6], lr[6];
   int n = 0, nb = 3 + (esp_random() & 1);
   for (int i = 0; i < nb; i++, n++) {  // along the base
-    lx[n] = (-1 + 2.0f * i / (nb - 1)) * r * frand(0.85f, 1.0f);
-    lr[n] = r * frand(0.5f, 0.7f);
+    lx[n] = (-1 + 2.0f * i / (nb - 1)) * r * frand(0.75f, 0.88f);  // close together, so they overlap well
+    lr[n] = r * frand(0.6f, 0.78f);
     ly[n] = 0.6f * r - lr[n] * 0.75f;
   }
   int nt = 1 + (esp_random() & 1);
@@ -902,10 +886,10 @@ void spawn(Particle &p, bool anywhere) {
       const float speed[3] = {7, 11, 16}, len[3] = {10, 18, 30};
       const uint8_t al[3] = {60, 110, 170};
       p.vy = speed[p.layer] * frand(0.85f, 1.15f) * (dz ? 0.6f : 1);
-      p.vx = -0.16f * p.vy;
+      p.vx = 0;  // straight down
       p.size = len[p.layer] * (dz ? 0.45f : 1);
       p.alpha = al[p.layer] * (dz ? 0.8f : 1);
-      p.x = frand(0, W + 60);
+      p.x = frand(0, W);
       p.y = anywhere ? frand(-20, H) : frand(-60, -5);
       break;
     }
@@ -1024,30 +1008,10 @@ void drawEffect() {
         else disc(p.x, p.y, p.size, snowC, p.alpha);
         if (p.y > H + 8) spawn(p, false);
         break;
-      case K_FOG: {
+      case K_FOG:  // drawn into the background by layersIntoBase; only moves here
         p.x += p.vx * windMul * k;
-        int y0 = max(0, (int)(p.y - p.vy / 2)), y1 = min(H, (int)(p.y + p.vy / 2));
-        uint8_t prof[128];  // vertical profile of the band: a soft bell, no hard top or bottom
-        int hgt = min(y1 - y0, 128);
-        for (int j = 0; j < hgt; j++) {
-          float v = (y0 + j - p.y) / (p.vy / 2);
-          float u = max(0.0f, 1 - v * v);
-          prof[j] = p.alpha * u * u;
-        }
-        for (int x = max(0, (int)p.x); x < min(W, (int)(p.x + p.size)); x++) {
-          float e = max(0.0f, min(x - p.x, p.x + p.size - x) / (p.size * 0.45f));  // long soft ends (x can start just left of p.x)
-          uint32_t em = e >= 1 ? 256 : (uint32_t)(e * e * (3 - 2 * e) * 256);
-          if (hgt <= 0) break;
-          markSpan(x, y0, y0 + hgt - 1);
-          uint16_t *q = px(fb, x, y0);
-          for (int j = 0; j < hgt; j++, q++) {
-            uint32_t al = (prof[j] * em) >> 8;
-            if (al) blendAt(q, fogC, al);
-          }
-        }
         if (windMul >= 0 ? p.x > W : p.x + p.size < 0) spawn(p, false);  // gone off the far side
         break;
-      }
       case K_CLOUDY:
       case K_PARTLY:
         p.x += p.vx * windMul * k;
@@ -1209,7 +1173,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   const int GAP = 12;  // between the small icon and its temperature
   for (int i = 0; i < 2; i++) {
     int x0 = i == 0 ? LEFT_X : HALF + PAD;
-    drawText(fLabel, i == 0 ? "OVERNIGHT" : (w.ok && w.highIsToday ? "TODAY" : "TOMORROW"), x0, BAND_TOP + 40,
+    drawText(fLabel, i == 0 ? "Tonight's Low" : (w.ok && w.highIsToday ? "Today's High" : "Tomorrow's High"), x0, BAND_TOP + 39,
              i == 0 ? cool : warm);
     int c = i == 0 ? w.lowCode : w.highCode;
     int tx = x0;
@@ -1275,26 +1239,33 @@ void previewSample(Weather &w, struct tm &lt, int code, int phase) {
 // They're drawn into `base` (sky + shafts, then the icons and text on top), a quarter of the columns
 // each frame, so they cost little and stay behind everything else.
 static const int RAY_H = H / 2;                       // faded to nothing by here
+static const int MAX_FOG = 12;                        // fog bands
 static const float RAY_SLOPE = 0.62f;                 // px to the left per px down
-static const int RAY_SPAN = (W + (int)(RAY_SLOPE * RAY_H) + 2) * 4;  // a quarter-pixel profile along the top
-void raysIntoBase(uint32_t ms, bool dusk) {
+static const int RAY_SPAN = (W + (int)(RAY_SLOPE * RAY_H) + 2) * 4;  // a quarter-pixel profile along the top (and past it)
+// Slow layers that sit behind the icons and text are drawn into `base` (sky + layers, then the
+// foreground on top), a quarter of the columns each frame: the light shafts, and fog.
+// rays: shaft strength, 256 = full, 0 = none
+void layersIntoBase(uint32_t ms, bool dusk, uint32_t strength, bool fog) {
   // each shaft: where it meets the top edge, width, strength, and how it drifts
   struct Shaft { float x, w, a, sp, ph; };
+  // where each meets the top edge: all in the top right, so they all start at the top and end at the same height
   static const Shaft SH[] = {  // wide, faint and overlapping: their light adds up where they cross
-      {160, 95, 30, 0.21f, 0.0f}, {235, 80, 26, 0.27f, 1.7f}, {290, 115, 24, 0.17f, 3.1f}, {350, 75, 30, 0.23f, 4.4f},
-      {410, 125, 24, 0.19f, 2.2f}, {480, 90, 28, 0.25f, 5.3f}, {545, 105, 26, 0.29f, 0.9f},
+      {285, 95, 30, 0.21f, 0.0f}, {315, 80, 26, 0.27f, 1.7f}, {345, 115, 24, 0.17f, 3.1f}, {372, 75, 30, 0.23f, 4.4f},
+      {398, 110, 24, 0.19f, 2.2f}, {420, 90, 28, 0.25f, 5.3f}, {438, 70, 26, 0.29f, 0.9f},
   };
   static uint8_t prof[RAY_SPAN], depth[RAY_H];
   static int16_t off[RAY_H];
   static int part = 0;
+  static uint16_t col[H];
   float t = ms / 1000.0f;
+  const bool rays = strength > 0;
   static uint16_t acc[RAY_SPAN];
   memset(acc, 0, sizeof acc);
-  const int NSH = sizeof SH / sizeof SH[0];
+  const int NSH = rays ? sizeof SH / sizeof SH[0] : 0;
   for (int i = 0; i < NSH; i++) {
     const Shaft &k = SH[i];
-    float c = (k.x + 30 * sinf(t * k.sp * 0.6f + k.ph)) * 4;               // drifts slowly back and forth
-    float hw = k.w * (0.85f + 0.15f * sinf(t * k.sp * 1.7f + k.ph * 2)) * 2;  // half width
+    float c = (k.x + 22 * sinf(t * k.sp * 0.6f + k.ph)) * 4;               // drifts slowly back and forth
+    float hw = k.w * (0.95f + 0.35f * sinf(t * k.sp * 0.8f + k.ph * 2)) * 2;  // half width: slowly widens and narrows
     // each fades out and back in over 40 s, their turns spread evenly so five or six are always showing
     float fade = constrain(0.75f + 0.6f * sinf(t * (2 * PI / 40) + i * (2 * PI * 4 / NSH)), 0.0f, 1.0f);
     float a = k.a * fade * fade * (3 - 2 * fade);
@@ -1311,19 +1282,51 @@ void raysIntoBase(uint32_t ms, bool dusk) {
     off[y] = (int16_t)lroundf(RAY_SLOPE * y * 4);
   }
   const uint16_t rc = dusk ? rgb(255, 204, 150) : rgb(240, 250, 255);
-  const uint32_t gain = dusk ? 256 : 360;  // a little stronger against the bright day sky
+  const uint32_t gain = (dusk ? 256 : 360) * strength >> 8;  // a little stronger against the bright day sky
+  // fog bands: a soft bell top to bottom, long soft ends
+  const uint16_t fogC = dusk ? rgb(226, 204, 198) : rgb(210, 214, 220);
+  static uint8_t fprof[MAX_FOG][128];
+  static int fy0[MAX_FOG], fh[MAX_FOG];
+  int nf = fog ? min(nParts, MAX_FOG) : 0;
+  for (int b = 0; b < nf; b++) {
+    const Particle &p = parts[b];
+    int y0 = max(0, (int)(p.y - p.vy / 2)), y1 = min(H, (int)(p.y + p.vy / 2));
+    fy0[b] = y0;
+    fh[b] = max(0, min(y1 - y0, 128));
+    for (int j = 0; j < fh[b]; j++) {
+      float v = (y0 + j - p.y) / (p.vy / 2);
+      float u = max(0.0f, 1 - v * v);
+      fprof[b][j] = p.alpha * u * u;
+    }
+  }
+  const int yEnd = fog ? H : RAY_H;
   for (int x = part * W / 4; x < (part + 1) * W / 4; x++) {  // one contiguous quarter: only its tiles get copied
-    uint16_t *b = px(base, x, 0), *sk = px(sky, x, 0), *fc = px(fgC, x, 0);
+    uint16_t *b = px(base, x, 0), *fc = px(fgC, x, 0);
     const uint8_t *fa = fgA + (b - base);
-    for (int y = 0; y < RAY_H; y++) {
-      uint16_t c = sk[y];
-      uint32_t a = min<uint32_t>((prof[x * 4 + off[y]] * depth[y] * gain) >> 16, 255);  // from the shafts' point on the top edge
-      if (a) c = mix(c, rc, a);
+    memcpy(col, px(sky, x, 0), yEnd * 2);
+    if (rays)
+      for (int y = 0; y < RAY_H; y++) {
+        uint32_t a = min<uint32_t>((prof[x * 4 + off[y]] * depth[y] * gain) >> 16, 255);  // from the shafts' point on the top edge
+        if (a) col[y] = mix(col[y], rc, a);
+      }
+    for (int f = 0; f < nf; f++) {
+      const Particle &p = parts[f];
+      if (x < p.x || x >= p.x + p.size || !fh[f]) continue;
+      float e = min(x - p.x, p.x + p.size - x) / (p.size * 0.45f);
+      uint32_t em = e >= 1 ? 256 : (uint32_t)(e * e * (3 - 2 * e) * 256);
+      for (int j = 0, y = fy0[f]; j < fh[f]; j++, y++) {
+        int al = (int)((fprof[f][j] * em) >> 8);
+        if (!al) continue;
+        al += (BAYER[y & 3][x & 3] >> 1) - 4;  // dither: blends step in 8s, which showed as rings
+        if (al > 0) col[y] = mix(col[y], fogC, al);
+      }
+    }
+    for (int y = 0; y < yEnd; y++) {
       uint8_t A = fa[y];
-      b[y] = !A ? c : A == 255 ? fc[y] : mix(c, fc[y], A);
+      b[y] = !A ? col[y] : A == 255 ? fc[y] : mix(col[y], fc[y], A);
     }
     for (int k = 0; k < 2; k++)
-      for (int ty = 0; ty <= (RAY_H - 1) / TS; ty++) dirtyMap[k][ty * TILES_X + x / TS] = 1;
+      for (int ty = 0; ty <= (yEnd - 1) / TS; ty++) dirtyMap[k][ty * TILES_X + x / TS] = 1;
   }
   part = (part + 1) & 3;
 }
@@ -1386,7 +1389,9 @@ void drawScreen() {
     fullDirty[0] = fullDirty[1] = true;
   }
 
-  if (kind == K_CLEAR && day && !loading) raysIntoBase(millis(), dusk);
+  // clear: full strength; partly cloudy: faint, behind the drifting clouds
+  bool rays = (kind == K_CLEAR || kind == K_PARTLY) && day && !loading;
+  if (rays || kind == K_FOG) layersIntoBase(millis(), dusk, rays ? (kind == K_CLEAR ? 256 : 100) : 0, kind == K_FOG);
   // start from base, restoring only what effects drew on last time this buffer was used
   uint32_t t0 = micros();
   int bi = fb == fbA ? 0 : 1;
@@ -1423,13 +1428,50 @@ uint8_t touchAddr = 0;
 int forceNight = -1;  // -1 auto, 0 off, 1 on (serial "M")
 uint32_t wakeUntil = 0;
 
-bool overnightNow() {
-  if (forceNight >= 0) return forceNight == 1;
-  if (!timeValid()) return false;
+// how dim it should be in a night from start to end: ramps up over the first DIM_FADE_MINUTES and back
+// down over the last, so the day either side is at full brightness
+float nightLevel(time_t now, time_t start, time_t end) {
+  if (now < start || now >= end) return 0;
+  const float fade = DIM_FADE_MINUTES * 60.0f;
+  if (fade <= 0) return 1;
+  return min(1.0f, min((now - start) / fade, (end - now) / fade));
+}
+
+// local time today at hour h, plus `days` days (mktime keeps it right across daylight saving changes)
+time_t atHour(const struct tm &today, int h, int days) {
+  struct tm t = today;
+  t.tm_hour = h;
+  t.tm_min = t.tm_sec = 0;
+  t.tm_mday += days;
+  t.tm_isdst = -1;
+  return mktime(&t);
+}
+
+// 0 = day brightness .. 1 = fully dimmed for the night
+float dimLevel() {
+  if (forceNight >= 0) return forceNight;
+  if (DIM_MODE == 0 || !timeValid()) return 0;
   time_t now = time(nullptr);
+  if (DIM_MODE == 2) {  // sunset to sunrise, from the forecast's times
+    time_t rise[4], set[4];
+    int n;
+    xSemaphoreTake(weatherLock, portMAX_DELAY);
+    n = weather.nSun;
+    memcpy(rise, weather.rise, sizeof rise);
+    memcpy(set, weather.set, sizeof set);
+    xSemaphoreGive(weatherLock);
+    if (n >= 2) {
+      float d = 0;
+      for (int i = 0; i + 1 < n; i++) d = max(d, nightLevel(now, set[i], rise[i + 1]));
+      return d;
+    }  // no forecast yet: use the hours
+  }
   struct tm lt;
   localtime_r(&now, &lt);
-  return lt.tm_hour >= DIM_START || lt.tm_hour < DIM_END;
+  if (DIM_END_HOUR > DIM_START_HOUR) return nightLevel(now, atHour(lt, DIM_START_HOUR, 0), atHour(lt, DIM_END_HOUR, 0));
+  // the night crosses midnight: the one that started yesterday, or the one starting today
+  return max(nightLevel(now, atHour(lt, DIM_START_HOUR, -1), atHour(lt, DIM_END_HOUR, 0)),
+             nightLevel(now, atHour(lt, DIM_START_HOUR, 0), atHour(lt, DIM_END_HOUR, 1)));
 }
 
 bool touched() {  // FT3168 and CST820 both report the number of touch points in register 0x02
@@ -1457,14 +1499,24 @@ void pollTouch() {
 }
 
 void updateMode() {
-  bool dim = overnightNow() && (long)(millis() - wakeUntil) >= 0;
-  static bool wasDim = false;
-  if (dim != wasDim) {
-    wasDim = dim;
-    USBSerial.printf("mode: %s\n", dim ? "overnight (dim, black and white)" : "normal");
+  static uint32_t at = 0;
+  static float d = 0;
+  if (millis() - at >= 1000 || !at) {  // once a second is plenty for a 30 minute fade
+    at = millis() | 1;
+    d = dimLevel();
   }
-  monoFrame = dim;
-  wantBrightness = dim ? NIGHT_BRIGHTNESS : BRIGHTNESS;
+  float level = (long)(millis() - wakeUntil) < 0 ? 0 : d;  // a long press wakes it fully
+  bool mono = NIGHT_MONO && level >= 0.999f;
+  static int shown = -1;
+  int state = level <= 0 ? 0 : level >= 0.999f ? 2 : 1;
+  if (state != shown) {
+    shown = state;
+    USBSerial.printf("mode: %s\n", state == 0 ? "day" : state == 1 ? "fading" : "night (dim)");
+  }
+  monoFrame = mono;
+  // fade along a curve that looks even to the eye: equal ratios, not equal steps
+  float lo = max(1, NIGHT_BRIGHTNESS), hi = max(1, DAY_BRIGHTNESS);
+  wantBrightness = constrain((int)lroundf(hi * powf(lo / hi, level)), 0, 255);
 }
 
 // ---- serial -----------------------------------------------------------------
@@ -1533,7 +1585,7 @@ bool i2cPresent(uint8_t addr) {
 void setup() {
   USBSerial.begin(115200);
   USBSerial.setTxTimeoutMs(0);  // never wait on USB output: with the port closed each print would stall the drawing
-  setenv("TZ", TZ_NZ, 1);
+  setenv("TZ", TIME_ZONE, 1);
   tzset();
 
   bool rtcOk = rtc.begin(Wire, IIC_SDA, IIC_SCL);  // also starts Wire on the board's I2C pins
@@ -1548,7 +1600,7 @@ void setup() {
     display = new Arduino_SH8601(bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT);
   if (!display->begin(QSPI_HZ)) USBSerial.println("display init failed");
   display->fillScreen(0);
-  display->setBrightness(BRIGHTNESS);
+  display->setBrightness(DAY_BRIGHTNESS);
   panelColOffset = v2 ? 16 : 0;
   if (!panelBegin()) USBSerial.println("panel sender init failed");
 
@@ -1569,7 +1621,7 @@ void setup() {
   xTaskCreatePinnedToCore(flushTask, "flush", 4096, nullptr, 3, nullptr, 0);
 
   sntp_set_time_sync_notification_cb(onNtpSync);
-  configTzTime(TZ_NZ, "pool.ntp.org", "time.google.com");  // re-syncs hourly
+  configTzTime(TIME_ZONE, "pool.ntp.org", "time.google.com");  // re-syncs hourly
 
   weatherLock = xSemaphoreCreateMutex();
   // core 1, sharing time with the drawing loop: core 0 is kept busy sending frames
