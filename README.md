@@ -1,11 +1,13 @@
 # weather32
 
-Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8** (the same board as ticker32 / piTicker).
+Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
+
+![The display in 20 kinds of weather, by day, at dusk and at night](docs/screenshots.png)
 
 - **Now:** current temperature, conditions, and the next notable change ("Clearing at 5pm", "Rain from 9pm")
 - **Overnight:** the lowest temperature between 10pm and 7am, with an icon for the night's weather
 - **Tomorrow:** the high for the day after that night (shows "Today" between midnight and 7am), with its icon
-- **Full-screen effects** over a sky that matches the weather: layered rain with splashes and drops on the glass,
+- **Full-screen effects** over a sky that matches the weather: layered rain with splashes and drops,
   drizzle, snow with soft close-up flakes, lightning, drifting fog and shaded cumulus clouds, twinkling stars and
   shooting stars. Clouds and fog drift with the wind (speed and east/west direction, taking the screen as facing north)
 - **Dusk:** a warm evening sky for the 90 minutes before sunset, matched to the weather; night sky after sunset
@@ -54,7 +56,7 @@ Location and time zone are set at the top of `weather32/weather32.ino` (Christch
 |---|---|
 | `?` | Status: time, RTC, Wi-Fi, weather |
 | `T<unix seconds>` | Set the time (or run `./set-time.py`) |
-| `W<code>` | Preview a weather code: `W63` rain, `W53` drizzle, `W75` snow, `W95` storm, `W45` fog, `W2` partly cloudy, `W0` clear |
+| `W<code>` | Preview a weather code with sample temperatures and forecast: `W63` rain, `W53` drizzle, `W75` snow, `W95` storm, `W45` fog, `W2` partly cloudy, `W0` clear |
 | `W` | Back to the real weather |
 | `N` / `D` / `E` / `A` | Preview night / day / evening (dusk) / automatic |
 | `M` | Toggle the overnight dim black-and-white mode |

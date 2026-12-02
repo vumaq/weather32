@@ -93,7 +93,7 @@ uint16_t *fgC = nullptr;    // foreground (icon, text) colour, rebuilt when what
 uint8_t *fgA = nullptr;     // foreground alpha
 uint16_t *base = nullptr;   // sky with the foreground on top: what each frame starts from
 bool fgMode = false;        // drawing into the foreground layer instead of fb
-bool underMode = false;     // effects that go behind the foreground (clouds, fog, stars)
+bool underMode = false;     // effects go behind the foreground
 
 // Only the parts of a frame that effects drew on are restored from `base` for the next frame.
 // Tiles are 16x16 landscape pixels; each of the two buffers keeps its own map.
@@ -958,7 +958,7 @@ void setEffect(Kind k, int level, bool day) {
   }
   nParts = min(n, MAX_P);
   for (int i = 0; i < nParts; i++) spawn(parts[i], true);
-  nDrops = (k == K_RAIN || k == K_STORM) ? 8 + level * 3 : (k == K_DRIZZLE ? 6 : 0);
+  nDrops = min((k == K_RAIN || k == K_STORM) ? 8 + level * 3 : (k == K_DRIZZLE ? 6 : 0), MAX_DROPS);
   for (int i = 0; i < nDrops; i++)
     drops[i] = {frand(10, W - 10), frand(10, H - 10), frand(2.5f, 6.5f), 0, millis() + (uint32_t)frand(2000, 15000)};
   for (auto &s : splashes) s.live = false;
@@ -1015,7 +1015,7 @@ void drawEffect() {
           prof[j] = p.alpha * max(0.0f, 1 - v * v);
         }
         for (int x = max(0, (int)p.x); x < min(W, (int)(p.x + p.size)); x++) {
-          float e = min(x - p.x, p.x + p.size - x) / 70.0f;  // soft ends
+          float e = max(0.0f, min(x - p.x, p.x + p.size - x) / 70.0f);  // soft ends (x can start just left of p.x)
           uint32_t em = e >= 1 ? 256 : (uint32_t)(e * 256);
           if (hgt <= 0) break;
           markSpan(x, y0, y0 + hgt - 1);
@@ -1122,7 +1122,7 @@ void drawEffect() {
 }
 
 // ---- screen ------------------------------------------------------------------------------
-void drawWifiBars(int right, int baseline, int bars) {  // four bars like ticker32
+void drawWifiBars(int right, int baseline, int bars) {  // four signal bars
   for (int i = 0; i < 4; i++) {
     int h = 6 + i * 4, x = right - (4 - i) * 7 + 2;
     for (int y = baseline - h; y < baseline; y++)
@@ -1163,7 +1163,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   drawIconAt(ICON_IMGS[code >= 0 ? iconFor(code, day) : ICON_NOT_AVAILABLE], LEFT_X, ICON_Y);
   drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 4, 186, C_WHITE, RIGHT);
   drawTextS(fCond, describe(code), LEFT_X, 194, C_WHITE);
-  drawTextS(fSub, preview ? "Preview" : w.change, LEFT_X, 221, rgb(222, 230, 245));
+  drawTextS(fSub, w.change, LEFT_X, 221, rgb(222, 230, 245));
 
   // bottom band: overnight low left of the divider, the next day's high right of it;
   // small icon on the left edge with the temperature just after it
@@ -1194,6 +1194,40 @@ int dayPhase(const Weather &w, time_t now) {
   return 0;
 }
 
+// serial "W" previews: sample temperatures, overnight/tomorrow and a next-change line that suit the
+// previewed weather, so each preview looks like a real forecast; phase previews also pick a fitting time
+void previewSample(Weather &w, struct tm &lt, int code, int phase) {
+  struct S { int code; float now, low, high; int lowCode, highCode; const char *change; };
+  static const S SAMPLES[] = {
+      {0, 24, 11, 26, 0, 1, "Clear until tomorrow"},     {1, 22, 10, 23, 1, 2, "Cloud from 6pm"},
+      {2, 19, 9, 21, 2, 1, "Clearing overnight"},           {3, 15, 9, 17, 3, 61, "Rain from 3am"},
+      {45, 9, 5, 16, 45, 1, "Clearing by noon"},         {48, 7, 3, 14, 45, 0, "Clearing at noon"},
+      {51, 13, 9, 16, 3, 2, "Easing at 3pm"},            {53, 13, 9, 15, 61, 3, "Rain from 7pm"},
+      {55, 12, 8, 14, 61, 3, "Easing at 6pm"},           {61, 14, 10, 17, 3, 2, "Easing at 4pm"},
+      {63, 12, 8, 15, 63, 80, "Easing at 4am"},        {65, 11, 8, 13, 63, 61, "Easing at 2am"},
+      {71, 2, -3, 4, 71, 3, "Snow until 9pm"},           {73, 1, -4, 3, 73, 71, "Snow until 3am"},
+      {75, -1, -6, 1, 75, 73, "Heavy snow until 6am"},   {80, 16, 10, 18, 80, 2, "Clearing at 6pm"},
+      {81, 15, 9, 17, 81, 80, "Showers until 8pm"},      {82, 14, 9, 16, 80, 2, "Clearing at 7pm"},
+      {95, 21, 14, 24, 95, 80, "Storms until midnight"}, {96, 20, 13, 22, 95, 81, "Storms until 11pm"},
+  };
+  const S *m = &SAMPLES[0];
+  for (const S &x : SAMPLES)
+    if (x.code == code) m = &x;
+  w.ok = true;
+  w.now = m->now - (phase == 0 ? 5 : phase == 2 ? 2 : 0);  // cooler at night and dusk
+  w.low = m->low;
+  w.high = m->high;
+  w.lowCode = m->lowCode;
+  w.highCode = m->highCode;
+  w.highIsToday = false;
+  strlcpy(w.change, m->change, sizeof w.change);
+  if (previewDay >= 0) {  // a time that fits the previewed phase
+    static const int HM[3][2] = {{22, 40}, {11, 25}, {19, 48}};
+    lt.tm_hour = HM[phase][0];
+    lt.tm_min = HM[phase][1];
+  }
+}
+
 Kind shownKind = K_NONE;
 bool shownDay = true, shownDusk = false, shownLoading = false;
 bool skyDirty = true;
@@ -1217,6 +1251,7 @@ void drawScreen() {
               : !timeValid()        ? 1
               : lt.tm_hour >= NIGHT_END && lt.tm_hour < 20 ? 1 : 0;
   bool day = phase != 0, dusk = phase == 2;
+  if (previewCode != -2) previewSample(w, lt, code, phase);
   Kind kind = kindOf(code);
   setWind(w);
   fxDusk = dusk;
@@ -1235,7 +1270,7 @@ void drawScreen() {
   // foreground: rebuilt only when something on it changes
   int bars = !wifiUp ? 0 : wifiRssi > -55 ? 4 : wifiRssi > -65 ? 3 : wifiRssi > -75 ? 2 : 1;
   uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
-                 (uint32_t)code * 131 + day * 3 + wifiUp;
+                 (uint32_t)code * 131 + day * 3 + wifiUp + (previewCode != -2) * 7919;
   static uint32_t fgKey = 0xFFFFFFFF;
   if (key != fgKey) {
     fgKey = key;
@@ -1268,9 +1303,8 @@ void drawScreen() {
   }
   memset(dirty, 0, TILES_X * TILES_Y);
   uint32_t t1 = micros();
-  // clouds, fog and stars go behind the icon and text; rain, snow and drops go in front
-  bool behind = kind == K_CLOUDY || kind == K_PARTLY || kind == K_FOG || kind == K_CLEAR;
-  underMode = behind;
+  // every effect (clouds, fog, stars, rain, snow, splashes) goes behind the icons and text
+  underMode = true;
   uint32_t t2 = micros();
   uint32_t t3 = micros();
   drawEffect();
@@ -1397,6 +1431,7 @@ bool i2cPresent(uint8_t addr) {
 
 void setup() {
   USBSerial.begin(115200);
+  USBSerial.setTxTimeoutMs(0);  // never wait on USB output: with the port closed each print would stall the drawing
   setenv("TZ", TZ_NZ, 1);
   tzset();
 
