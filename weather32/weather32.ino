@@ -743,6 +743,25 @@ void buildSky(Kind k, bool day, bool dusk, bool loading) {
     uint16_t glow = dusk ? rgb(255, 140, 70) : day ? rgb(255, 196, 90) : rgb(150, 170, 230);
     softDisc(ICON_X, ICON_Y, 130, glow, dusk ? 80 : day ? 70 : 34);
   }
+  if (!loading && k == K_CLEAR && day) {  // soft god rays fanning out from the sun
+    uint16_t rc = dusk ? rgb(255, 176, 120) : rgb(255, 244, 214);
+    const float peak = dusk ? 95 : 85;
+    for (int y = 0; y < BAND_TOP; y++)
+      for (int x = 0; x < W; x++) {
+        float dx = x - ICON_X, dy = y - ICON_Y, d = sqrtf(dx * dx + dy * dy);
+        if (d < 50) continue;
+        float an = atan2f(dy, dx);
+        // a few broad beams of uneven width and strength, from overlapping waves round the sun
+        float v = 0.5f * sinf(an * 7 + 0.6f) + 0.35f * sinf(an * 11 + 2.1f) + 0.25f * sinf(an * 17 + 4.0f) + 0.1f;
+        if (v <= 0) continue;
+        v = v * v;                                             // soft-edged beams with dark gaps
+        float near = constrain((d - 50) / 90.0f, 0.0f, 1.0f);  // grow out from behind the glow
+        near = near * near * (3 - 2 * near);
+        float a = peak * v * near * expf(-d / 420.0f);
+        a += (BAYER[y & 3][x & 3] - 7.5f) * 0.5f;              // dither: the steps are 8 levels apart
+        if (a >= 1) blend(x, y, rc, (uint32_t)a);
+      }
+  }
   if (k == K_CLOUDY) drawCloudDeck(day, dusk);
   // the bottom band for the overnight low and the next day's high, with a soft top edge and a divider
   if (!loading) {
