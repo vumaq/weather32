@@ -81,7 +81,8 @@ volatile int blipReq = 0;       // bumped for a short note (volume changed, soun
 volatile int flashReq = 0;
 volatile uint32_t flashAt = 0;
 volatile float flashNear = 1;
-const uint32_t LATENCY_MS = 70;  // from working out a sample to hearing it (the DMA buffers)
+const uint32_t LATENCY_MS = 70;
+const float RAIN_GAIN = 0.5f;  // rain against the thunder and chime: a background, not the main thing  // from working out a sample to hearing it (the DMA buffers)
 
 // ---- synthesis ------------------------------------------------------------------------------
 uint32_t rng = 0x9E3779B9;
@@ -217,7 +218,8 @@ void task(void *) {
     // rain: the recordings, light to heavy, each loudest at its own level, blended between
     for (int i = 0; i < N_RAIN; i++) {
       float at = 0.2f + 0.25f * i;
-      float g = max(0.0f, 1 - fabsf(rain - at) / 0.25f) * min(1.0f, rain / 0.15f) * (0.45f + 0.55f * rain);
+      float g = max(0.0f, 1 - fabsf(rain - at) / 0.25f) * min(1.0f, rain / 0.15f) * (0.45f + 0.55f * rain) *
+                RAIN_GAIN;
       rainP[i].gain = g * master;
     }
     if (thunderReq != thunderSeen) {
@@ -227,8 +229,14 @@ void task(void *) {
         if (!h.on) {
           started = true;
           float near = thunderNear;  // 1: overhead
-          int c = (int)(rnd() * N_THUNDER) % N_THUNDER;
-          if (c == lastClip) c = (c + 1 + (int)(rnd() * (N_THUNDER - 1))) % N_THUNDER;  // never the same twice
+          // a close strike: one with a crack; further off: one that rumbles. Never the same twice running
+          bool wantSharp = near > 0.6f;
+          int c = -1;
+          for (int tries = 0; tries < 40 && c < 0; tries++) {
+            int k = (int)(rnd() * N_THUNDER) % N_THUNDER;
+            if (THUNDER[k].sharp == wantSharp && (k != lastClip || tries > 30)) c = k;
+          }
+          if (c < 0) c = (int)(rnd() * N_THUNDER) % N_THUNDER;  // none of that kind
           lastClip = c;
           h.start(&THUNDER[c], 0.85f + rnd() * 0.3f, false);  // a little slower or faster: deeper or brighter
           h.wait = 0;

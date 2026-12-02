@@ -91,7 +91,7 @@ uint16_t *fbA = nullptr;    // the two frame buffers
 uint16_t *fb = nullptr;     // being drawn
 uint16_t *fbOut = nullptr;  // being sent / last sent
 uint16_t *sky = nullptr;    // background for the current weather, rebuilt when it changes
-uint16_t *skyFrom = nullptr, *skyTo = nullptr;  // a change of sky cross-fades from one to the other
+uint16_t *skyTo = nullptr;  // a new sky is built here, then dissolved into sky
 const uint32_t SKY_FADE_MS = 1500;
 uint16_t *fgC = nullptr;    // foreground (icon, text) colour, rebuilt when what it shows changes
 uint8_t *fgA = nullptr;     // foreground alpha
@@ -796,21 +796,49 @@ static const int LEFT_X = PAD, RIGHT_X = W - PAD;
 static const int ICON_X = LEFT_X + 58, ICON_Y = 112;  // middle of the big icon (for the sun glow)
 
 // background: dithered vertical gradient, a glow behind the sun or moon, and the two panels
-void buildSky(Kind k, bool day, bool dusk, bool loading) {
-  Sky s = skyFor(k, day, dusk);
+// A sky is built a piece at a time (the gradient, the glow, each cloud of an overcast deck, the band),
+// one piece a frame, so the animation never stops for it; then it's cross-faded in.
+struct SkyBuild {
+  Kind k;
+  bool day, dusk, loading;
+  int stage = 0, row = 0;
+  float x = 0;
+} sb;
+
+void startSky(Kind k, bool day, bool dusk, bool loading) {
+  sb = SkyBuild();
+  sb.k = k, sb.day = day, sb.dusk = dusk, sb.loading = loading;
+}
+
+// the next piece, drawn into `into`; true once it's finished
+bool buildSkyStep(uint16_t *into) {
+  Kind k = sb.k;
+  bool day = sb.day, dusk = sb.dusk, loading = sb.loading;
   uint16_t *save = fb;
-  fb = sky;
+  fb = into;
+  bool done = false;
+  if (sb.stage == 0) {
+  Sky s = skyFor(k, day, dusk);
+  // each row has only four colours (the dither repeats every 4 pixels): work those out, then fill
+  // in memory order (a landscape column at a time)
+  static uint16_t rowc[H][4];
   for (int y = 0; y < H; y++) {
     float t = (float)y / (H - 1);
     float c[3];
     for (int i = 0; i < 3; i++) c[i] = s.t[i] + (s.b[i] - s.t[i]) * t;
-    for (int x = 0; x < W; x++) {
-      float d = (BAYER[y & 3][x & 3] - 7.5f) / 16.0f;  // spread rounding error so there's no banding
+    for (int k = 0; k < 4; k++) {
+      float d = (BAYER[y & 3][k] - 7.5f) / 16.0f;  // spread rounding error so there's no banding
       int r = constrain((int)(c[0] + d * 8), 0, 255), g = constrain((int)(c[1] + d * 4), 0, 255),
           b = constrain((int)(c[2] + d * 8), 0, 255);
-      *px(sky, x, y) = rgb(r, g, b);
+      rowc[y][k] = rgb(r, g, b);
     }
   }
+  for (int x = 0; x < W; x++) {
+    uint16_t *col = px(into, x, 0);
+    for (int y = 0; y < H; y++) col[y] = rowc[y][x & 3];
+  }
+  sb.stage = 1;
+  } else if (sb.stage == 1) {
   // warm sun glow / cool moon glow behind the icon (not behind the partly cloudy sun: it greys the sky there)
   if (!loading && (k == K_CLEAR || (k == K_PARTLY && !day))) {
     // by day a near-white glow that just brightens the blue (yellow mixed into blue turns it grey),
@@ -825,7 +853,16 @@ void buildSky(Kind k, bool day, bool dusk, bool loading) {
         if (a >= 1) blend(x, y, glow, (uint32_t)a);
       }
   }
-  if (k == K_CLOUDY) drawCloudDeck(day, dusk);
+  sb.stage = k == K_CLOUDY ? 2 : 3;
+  sb.row = 0;
+  sb.x = frand(-100, -20);
+  } else if (sb.stage == 2) {  // the overcast deck: one cloud
+    if (!drawDeckCloud(sb.row, sb.x, day, dusk)) {
+      sb.row++;
+      sb.x = frand(-100, -20);
+      if (sb.row == 3) sb.stage = 3;
+    }
+  } else {
   // the bottom band for the overnight low and the next day's high, with a soft top edge and a divider
   if (!loading) {
     uint16_t bc = k == K_NONE ? C_WHITE : 0;
@@ -838,7 +875,16 @@ void buildSky(Kind k, bool day, bool dusk, bool loading) {
     }
     for (int y = BAND_TOP + 18; y < H - 18; y++) blend(HALF, y, C_WHITE, 45);
   }
+  done = true;
+  }
   fb = save;
+  return done;
+}
+
+void buildSky(Kind k, bool day, bool dusk, bool loading) {  // all at once (at start-up)
+  startSky(k, day, dusk, loading);
+  while (!buildSkyStep(sky)) {
+  }
 }
 
 // ---- effects --------------------------------------------------------------------------
@@ -878,7 +924,7 @@ static const int MAX_CLOUDS = 8, CLOUD_RMAX = 120;  // sprites take up to 3.6r x
 static const int CSW = (int)(3.6f * CLOUD_RMAX) + 2, CSH = (int)(2.2f * CLOUD_RMAX) + 2;  // within top[]/bot[]
 CloudSprite clouds[MAX_CLOUDS];
 
-void makeCloud(CloudSprite &c, float r) {
+void makeCloud(CloudSprite &c, float r, int S = 2) {  // S: worked out every S pixels, then scaled up
   if (!c.px) c.px = (uint16_t *)heap_caps_malloc((size_t)CSW * CSH * 2, MALLOC_CAP_SPIRAM);
   if (!c.px) return;
   c.w = min(CSW, (int)(3.6f * r));
@@ -898,29 +944,71 @@ void makeCloud(CloudSprite &c, float r) {
     lr[n] = r * (i ? frand(0.6f, 0.8f) : frand(0.8f, 1.0f));
     ly[n] = -frand(0.2f, 0.4f) * r;
   }
+  // no divisions in the loops (this chip divides floats in software): reciprocals worked out here
   float top = -1.45f * r, bottom = 0.62f * r;
-  for (int x = 0; x < c.w; x++) {
-    float fx = x - c.cx;
-    uint16_t *o = c.px + (size_t)x * c.h;
-    int t = c.h, b = -1;
-    for (int y = 0; y < c.h; y++) {
-      float fy = y - c.cy;
+  float inv2[6], inv1[6];
+  for (int j = 0; j < n; j++) inv1[j] = 1 / lr[j], inv2[j] = inv1[j] * inv1[j];
+  const float invBase = 1 / (0.3f * r), invVert = 1 / (bottom - top);
+  // worked out on a coarser grid (every S pixels: clouds are soft, so nothing is lost), then scaled up
+  // smoothly
+  static uint16_t *half = nullptr;
+  const int hw = c.w / S + 2, hh2 = c.h / S + 2;
+  if (!half) half = (uint16_t *)heap_caps_malloc((size_t)(CSW / 2 + 2) * (CSH / 2 + 2) * 2, MALLOC_CAP_SPIRAM);
+  if (!half) return;
+  for (int hx = 0; hx < hw; hx++) {
+    float fx = hx * S - c.cx;
+    uint16_t *o = half + (size_t)hx * hh2;
+    int ya = hh2 * S, yb = -1;
+    for (int j = 0; j < n; j++) {
+      float dx = fx - lx[j], h2 = lr[j] * lr[j] - dx * dx;
+      if (h2 <= 0) continue;
+      float hh = sqrtf(h2);
+      ya = min(ya, (int)(ly[j] - hh + c.cy) - S);
+      yb = max(yb, (int)(ly[j] + hh + c.cy) + S);
+    }
+    memset(o, 0, hh2 * 2);
+    for (int hy = max(0, ya / S); hy <= min(hh2 - 1, yb / S); hy++) {
+      float fy = hy * S - c.cy;
       float best = 0, sum = 0, ny = 0;  // puffs add up, so they merge with no notch where they meet
       for (int j = 0; j < n; j++) {
         float dx = fx - lx[j], dy = fy - ly[j];
-        float d = 1 - (dx * dx + dy * dy) / (lr[j] * lr[j]);
-        if (d > 0) sum += d * d;
-        if (d > best) {
-          best = d;
-          ny = dy / lr[j];  // -1 at the top of this puff .. 1 at its bottom
+        float d = 1 - (dx * dx + dy * dy) * inv2[j];
+        if (d > 0) {
+          sum += d * d;
+          if (d > best) {
+            best = d;
+            ny = dy * inv1[j];  // -1 at the top of this puff .. 1 at its bottom
+          }
         }
       }
-      float base = constrain((0.62f * r - fy) / (0.3f * r), 0.0f, 1.0f);  // flat underside, feathered
-      float cov = constrain(sum / 0.5f, 0.0f, 1.0f) * base;               // body fades out over the outer part
+      if (sum <= 0) continue;
+      float base = constrain((0.62f * r - fy) * invBase, 0.0f, 1.0f);  // flat underside, feathered
+      float cov = constrain(sum * 2, 0.0f, 1.0f) * base;               // body fades out over the outer part
       cov = cov * cov * (3 - 2 * cov);
-      float vert = constrain((fy - top) / (bottom - top), 0.0f, 1.0f);
+      float vert = constrain((fy - top) * invVert, 0.0f, 1.0f);
       float shade = constrain(0.55f * vert * vert + 0.45f * (0.5f + 0.5f * ny), 0.0f, 1.0f);
-      o[y] = (uint16_t)((uint8_t)(cov * 255) << 8 | (uint8_t)(shade * 255));
+      o[hy] = (uint16_t)((uint8_t)(cov * 255) << 8 | (uint8_t)(shade * 255));
+    }
+  }
+  // scale up: for each column, blend the two grid columns either side (in fast memory), then step down
+  // it blending between grid rows. S is 2 or 4, so the divisions are shifts
+  const int sh1 = S == 4 ? 2 : 1;
+  static int32_t colCv[CSH / 2 + 4], colSh[CSH / 2 + 4];
+  for (int x = 0; x < c.w; x++) {
+    uint16_t *o = c.px + (size_t)x * c.h;
+    const uint16_t *h0 = half + (size_t)(x >> sh1) * hh2, *h1 = h0 + hh2;
+    const int wx = x & (S - 1);
+    for (int k = 0; k < hh2; k++) {  // across: in units of 1/S
+      uint32_t p0 = h0[k], p1 = h1[k];
+      colCv[k] = (int32_t)((p0 >> 8) * (S - wx) + (p1 >> 8) * wx);
+      colSh[k] = (int32_t)((p0 & 255) * (S - wx) + (p1 & 255) * wx);
+    }
+    int t = c.h, b = -1;
+    for (int y = 0; y < c.h; y++) {
+      int k = y >> sh1, wy = y & (S - 1);
+      uint32_t cv = (uint32_t)(colCv[k] * (S - wy) + colCv[k + 1] * wy) >> (2 * sh1);  // down
+      uint32_t sh = (uint32_t)(colSh[k] * (S - wy) + colSh[k + 1] * wy) >> (2 * sh1);
+      o[y] = (uint16_t)(cv << 8 | sh);
       if (o[y] >= 0x0300) {  // visible
         t = min(t, y);
         b = y;
@@ -946,15 +1034,16 @@ void cloudRampFor(Kind k, bool day, bool dusk, uint8_t deeper, uint16_t *ramp) {
 // overcast: a nearly unbroken deck of slightly darker clouds painted into the sky once, so it costs
 // nothing per frame; a few lighter clouds drift across it
 CloudSprite deckCloud;
-void drawCloudDeck(bool day, bool dusk) {
+// one cloud of the deck, in row `row` at `x` (then moved along); false once the row is full
+bool drawDeckCloud(int row, float &x, bool day, bool dusk) {
+  if (x >= W + 120) return false;
   uint16_t ramp[32];
   cloudRampFor(K_CLOUDY, day, dusk, 70, ramp);
   const int rowY[] = {20, 115, 210};
-  for (int row = 0; row < 3; row++)
-    for (float x = frand(-100, -20); x < W + 120; x += frand(150, 200)) {
-      makeCloud(deckCloud, frand(95, CLOUD_RMAX));
-      drawCloud(deckCloud, x, rowY[row] + frand(-15, 15), (uint8_t)frand(195, 235), ramp);
-    }
+  makeCloud(deckCloud, frand(95, CLOUD_RMAX), 4);  // a soft background: a coarse grid will do
+  drawCloud(deckCloud, x, rowY[row] + frand(-15, 15), (uint8_t)frand(195, 235), ramp);
+  x += frand(150, 200);
+  return true;
 }
 
 // draw sprite c centred at (x, y) with overall opacity a, colours from a 32-step lit-to-shadow ramp
@@ -1536,6 +1625,8 @@ bool skyDirty = true;
 
 uint32_t tCopy = 0, tFx = 0, tComp = 0, tWait = 0;  // profiling, microseconds
 
+static float rayS = 0;  // the light shafts' strength, easing to where it's going
+
 void drawScreen() {
   time_t now = time(nullptr);
   struct tm lt;
@@ -1562,35 +1653,42 @@ void drawScreen() {
   const size_t n = (size_t)W * H;
   static bool fading = false;
   static uint32_t fadeStart = 0;
+  static bool building = false;
+  static bool fadeStartFlag = false;
   if (kind != shownKind || day != shownDay || dusk != shownDusk || loading != shownLoading || skyDirty) {
-    // cross-fade from whatever is showing (part way through a fade included) to the new sky
-    bool first = shownKind == K_NONE;
-    if (!first) memcpy(skyFrom, sky, n * 2);
-    buildSky(kind, day, dusk, loading);
-    if (!first) {
-      memcpy(skyTo, sky, n * 2);
-      memcpy(sky, skyFrom, n * 2);
-      fading = true;
-      fadeStart = millis();
+    if (shownKind == K_NONE) {  // start-up: all at once
+      buildSky(kind, day, dusk, loading);
+      newBase = true;
+    } else {  // build the new one a piece a frame, then cross-fade to it from whatever is showing
+      fading = false;
+      building = true;
+      startSky(kind, day, dusk, loading);
     }
     shownKind = kind;
     shownDay = day;
     shownDusk = dusk;
     shownLoading = loading;
     skyDirty = false;
-    newBase = true;
   }
+  if (building && buildSkyStep(skyTo)) {
+    building = false;
+    fading = true;
+    fadeStart = millis();
+    fadeStartFlag = true;
+  }
+  // the fade is a dissolve: each pixel turns to the new sky at its own moment, in the order of an
+  // 8x8 dither pattern, so each of its 64 steps changes one pixel in 64 (cheap: blending the whole
+  // screen every frame is too slow here). It looks like a smooth fade at this pixel size
+  static const uint8_t B8[8][8] = {{0, 32, 8, 40, 2, 34, 10, 42},  {48, 16, 56, 24, 50, 18, 58, 26},
+                                   {12, 44, 4, 36, 14, 46, 6, 38},  {60, 28, 52, 20, 62, 30, 54, 22},
+                                   {3, 35, 11, 43, 1, 33, 9, 41},   {51, 19, 59, 27, 49, 17, 57, 25},
+                                   {15, 47, 7, 39, 13, 45, 5, 37},  {63, 31, 55, 23, 61, 29, 53, 21}};
+  static int fadeDone = 0;  // steps done
+  int fadeTo = fadeDone;
   if (fading) {
     uint32_t t = millis() - fadeStart;
-    if (t >= SKY_FADE_MS) {
-      memcpy(sky, skyTo, n * 2);
-      fading = false;
-    } else {
-      float e = (float)t / SKY_FADE_MS;
-      uint32_t a = (uint32_t)(e * e * (3 - 2 * e) * 255);  // eased
-      for (size_t i = 0; i < n; i++) sky[i] = mix(skyFrom[i], skyTo[i], a);
-    }
-    newBase = true;
+    float e = min(1.0f, (float)t / SKY_FADE_MS);
+    fadeTo = t >= SKY_FADE_MS ? 64 : (int)(e * e * (3 - 2 * e) * 64);  // eased
   }
   setEffect(kind, intensity(code), day);
 
@@ -1631,11 +1729,34 @@ void drawScreen() {
     }
     fullDirty[0] = fullDirty[1] = true;
   }
+  if (fading) {
+    if (fadeStartFlag) fadeDone = 0, fadeStartFlag = false;
+    // the steps due by now: in each, one pixel of every 8x8 block takes the new sky (and, below what
+    // the shafts and fog pass redraws itself, base gets it with the text and icons on top)
+    int yb = kind == K_FOG ? H : rayS > 0.5f ? RAY_H : 0;
+    for (; fadeDone < fadeTo; fadeDone++) {
+      int bx = 0, by = 0;
+      for (int k = 0; k < 64; k++)
+        if (B8[k >> 3][k & 7] == fadeDone) by = k >> 3, bx = k & 7;
+      for (int x = bx; x < W; x += 8) {
+        size_t o = px(sky, x, 0) - sky;
+        for (int y = by; y < H; y += 8) {
+          uint16_t c = skyTo[o + y];
+          sky[o + y] = c;
+          if (y >= yb) {
+            uint8_t a = fgA[o + y];
+            base[o + y] = !a ? c : a == 255 ? fgC[o + y] : mix(c, fgC[o + y], a);
+          }
+        }
+      }
+      fullDirty[0] = fullDirty[1] = true;
+    }
+    if (fadeDone >= 64) fading = false;
+  }
 
   // clear: full strength; partly cloudy: faint, behind the drifting clouds
   bool rays = (kind == K_CLEAR || kind == K_PARTLY) && day && !loading;
   // the shafts' strength eases to its new value over the sky's fade, so they fade in and out with it
-  static float rayS = 0;
   float rayTarget = rays ? (kind == K_CLEAR ? 256 : 100) : 0;
   static uint32_t lastMs = millis();
   uint32_t nowMs = millis();
@@ -1643,8 +1764,8 @@ void drawScreen() {
   lastMs = nowMs;
   rayS = rayS < rayTarget ? min(rayTarget, rayS + step) : max(rayTarget, rayS - step);
   if (rayS > 0.5f || kind == K_FOG) {
-    // normally a quarter of the columns a frame; while the sky fades base is rebuilt whole every
-    // frame, so redo every quarter or the others would lose their shafts for a frame (stripes)
+    // normally a quarter of the columns a frame; when base has been rebuilt whole redo every quarter,
+    // or the others would lose their shafts for a few frames (stripes)
     for (int q = 0; q < (newBase ? 4 : 1); q++) layersIntoBase(nowMs, dusk, (int)rayS, kind == K_FOG);
   }
   // start from base, restoring only what effects drew on last time this buffer was used
@@ -1738,14 +1859,24 @@ bool touched() {  // FT3168 and CST820 both report the number of touch points in
   return (Wire.read() & 0x0F) > 0;
 }
 
+uint32_t saveAt = 0;
+
+void saveSound() {
+  if (!saveAt || (long)(millis() - saveAt) < 0) return;
+  saveAt = 0;
+  uint32_t t = millis();
+  if (prefs.getBool("sound", true) != soundOn) prefs.putBool("sound", soundOn);
+  if (prefs.getUChar("vol", 255) != volLevel) prefs.putUChar("vol", volLevel);
+  USBSerial.printf("sound settings kept (%lu ms)\n", (unsigned long)(millis() - t));
+}
+
 void setSound(bool on, int level) {
   soundOn = on && SOUND;
   volLevel = constrain(level, 0, 2);
   static const int LEVELS[3] = VOLUME_LEVELS;
   if (audio::ok) audio::setVolume(LEVELS[volLevel]);
   if (soundOn) audio::blipReq++;  // at the new volume
-  prefs.putBool("sound", soundOn);
-  prefs.putUChar("vol", volLevel);
+  saveAt = millis() + 4000;  // kept once the tapping stops: writing to flash stalls the screen briefly
   USBSerial.printf("sound: %s, volume %d\n", soundOn ? "on" : "off", volLevel + 1);
 }
 
@@ -1906,10 +2037,9 @@ void setup() {
   fgC = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   fgA = (uint8_t *)heap_caps_aligned_alloc(16, bytes / 2, MALLOC_CAP_SPIRAM);
   base = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
-  skyFrom = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   skyTo = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   fbA = fb;
-  if (!fb || !fbOut || !sky || !fgC || !fgA || !base || !skyFrom || !skyTo) USBSerial.println("out of PSRAM for frame buffers");
+  if (!fb || !fbOut || !sky || !fgC || !fgA || !base || !skyTo) USBSerial.println("out of PSRAM for frame buffers");
   USBSerial.printf("weather32: board %s, RTC %s\n", v2 ? "V2 (CO5300)" : "original (SH8601)", rtcOk ? "ok" : "MISSING");
 
   prefs.begin("weather32");
@@ -1952,6 +2082,7 @@ void loop() {
     if (demoMode || millis() > DEMO_WINDOW_MS) demoChecked = true;
   }
   pollTouch();
+  saveSound();
   updateMode();
   if (demoMode) {  // next condition every few seconds
     static uint32_t stepAt = 0;

@@ -6,7 +6,8 @@
 
 static const int CLIP_RATE = 16000;  // 4-bit IMA ADPCM, low nibble first
 // peak: the loudest moment (the clap), in samples: the screen flashes then
-struct Clip { uint32_t samples; const uint8_t *data; int16_t pred0; uint8_t idx0; uint32_t peak; };
+// sharp: it has a crack (a burst of high frequencies), so it can be a close strike
+struct Clip { uint32_t samples; const uint8_t *data; int16_t pred0; uint8_t idx0; uint32_t peak; bool sharp; };
 
 static const uint8_t rain0[] = {
 240, 165, 207, 82, 91, 170, 2, 184, 23, 48, 15, 161, 177, 75, 169, 243, 120, 137, 129, 8, 168, 130, 56, 33, 8, 212, 24, 168, 95, 224, 2, 58,
@@ -25998,20 +25999,20 @@ static const uint8_t thunder7[] = {
 17, 0, 1, 0, 1, 0, 0, 0, 1, 0, 9, 9, 0, 0, 0, 0
 };
 static const Clip RAIN_LOOPS[] = {  // light to heavy
-  {192000, rain0, 1435, 40, 27680},  // rain4.ogg from 4.0 s, loop
-  {192000, rain1, -462, 40, 17280},  // rain3.ogg from 4.0 s, loop
-  {192000, rain2, -4164, 40, 53760},  // rain1.ogg from 4.0 s, loop
-  {192000, rain3, -3308, 40, 165920},  // rain2.ogg from 4.0 s, loop
+  {192000, rain0, 1435, 40, 27680, true},  // rain4.ogg from 4.0 s, loop
+  {192000, rain1, -462, 40, 17280, false},  // rain3.ogg from 4.0 s, loop
+  {192000, rain2, -4164, 40, 53760, false},  // rain1.ogg from 4.0 s, loop
+  {192000, rain3, -3308, 40, 165920, false},  // rain2.ogg from 4.0 s, loop
 };
 static const int N_RAIN = 4;
 static const Clip THUNDER[] = {
-  {186400, thunder0, 0, 40, 10400},  // rain-thunder.ogg 21.35-33.0 s
-  {117600, thunder1, 0, 40, 6400},  // 01 - CluckFox - Porch 1.flac 2.15-9.5 s
-  {81600, thunder2, 0, 40, 25760},  // 01 - CluckFox - Porch 1.flac 24.9-30.0 s
-  {133600, thunder3, 0, 40, 9280},  // 01 - CluckFox - Porch 1.flac 55.15-63.5 s
-  {74400, thunder4, 0, 40, 6080},  // 02 - CluckFox - Porch 2.flac 14.95-19.6 s
-  {132800, thunder5, 0, 40, 11680},  // 02 - CluckFox - Porch 2.flac 18.2-26.5 s
-  {92800, thunder6, 0, 40, 63840},  // 02 - CluckFox - Porch 2.flac 41.2-47.0 s
-  {74400, thunder7, 0, 40, 24000},  // 05 - CluckFox - Chimney 2.flac 0.35-5.0 s
+  {186400, thunder0, 0, 40, 10400, true},  // rain-thunder.ogg 21.35-33.0 s
+  {117600, thunder1, 0, 40, 6400, true},  // 01 - CluckFox - Porch 1.flac 2.15-9.5 s
+  {81600, thunder2, 0, 40, 25760, false},  // 01 - CluckFox - Porch 1.flac 24.9-30.0 s
+  {133600, thunder3, 0, 40, 9280, false},  // 01 - CluckFox - Porch 1.flac 55.15-63.5 s
+  {74400, thunder4, 0, 40, 6080, true},  // 02 - CluckFox - Porch 2.flac 14.95-19.6 s
+  {132800, thunder5, 0, 40, 11680, false},  // 02 - CluckFox - Porch 2.flac 18.2-26.5 s
+  {92800, thunder6, 0, 40, 63840, true},  // 02 - CluckFox - Porch 2.flac 41.2-47.0 s
+  {74400, thunder7, 0, 40, 24000, true},  // 05 - CluckFox - Chimney 2.flac 0.35-5.0 s
 };
 static const int N_THUNDER = 8;

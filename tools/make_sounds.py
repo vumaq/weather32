@@ -130,7 +130,8 @@ def main():
                  "#pragma once\n#include <stdint.h>\n\n"
                  f"static const int CLIP_RATE = {RATE};  // 4-bit IMA ADPCM, low nibble first\n"
                  "// peak: the loudest moment (the clap), in samples: the screen flashes then\n"
-                 "struct Clip { uint32_t samples; const uint8_t *data; int16_t pred0; uint8_t idx0; uint32_t peak; };\n\n")
+                 "// sharp: it has a crack (a burst of high frequencies), so it can be a close strike\n"
+                 "struct Clip { uint32_t samples; const uint8_t *data; int16_t pred0; uint8_t idx0; uint32_t peak; bool sharp; };\n\n")
 
     def load(f):
         if f not in cache:
@@ -142,11 +143,14 @@ def main():
         data, (p0, i0) = adpcm(x)
         win = RATE // 50  # 20 ms
         peak = max(range(0, len(x) - win, win // 2), key=lambda j: sum(v * v for v in x[j:j + win])) + win // 2
+        # crack: the high frequencies (first difference) at their burst against their usual level
+        hf = sorted(sum((x[j + i] - x[j + i - 1]) ** 2 for i in range(1, win)) for j in range(0, len(x) - win, win))
+        sharp = 10 * math.log10((hf[-1] + 1e-12) / (hf[len(hf) // 10] + 1e-12)) > 10
         total += len(data)
         rows = [", ".join(str(v) for v in data[j:j + 32]) for j in range(0, len(data), 32)]
         parts.append(f"static const uint8_t {name}[] = {{\n" + ",\n".join(rows) + "\n};\n")
-        print(f"{name}: {note}, {len(data) / 1024:.0f} KB, loudest at {peak / RATE:.2f} s")
-        return f"  {{{len(x)}, {name}, {p0}, {i0}, {peak}}},  // {note}"
+        print(f"{name}: {note}, {len(data) / 1024:.0f} KB, loudest at {peak / RATE:.2f} s{', sharp' if sharp else ''}")
+        return f"  {{{len(x)}, {name}, {p0}, {i0}, {peak}, {'true' if sharp else 'false'}}},  // {note}"
 
     rain = [emit(f"rain{i}", make_loop(load(f)[int(a * RATE):]), f"{f} from {a} s, loop")
             for i, (f, a) in enumerate(RAIN)]
