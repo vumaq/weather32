@@ -44,18 +44,70 @@ Works on the original board (SH8601 panel, FT3168 touch) and the V2 board (CO530
 
 ## Settings
 
-Everything is set from the settings page in demo mode and kept on the board (in flash), so nothing needs compiling in:
+Everything is set from a web page the board serves in demo mode, and kept on the board (in flash), so nothing needs
+compiling in and settings survive a restart and new firmware.
 
-- **Wi-Fi:** find nearby networks and enter the password (2.4 GHz networks only). The password is kept but never shown
-  or sent back out; to change it, or to join the same network again, enter it again
-- **Location:** search for a town (once the board is on Wi-Fi) and pick one; its latitude, longitude and time zone
-  (with daylight saving) fill in. Or type the latitude and longitude
-- **Units:** Celsius or Fahrenheit; km/h, mph, m/s or knots
-- **Screen:** brightness by day; dimming at night between set hours, from sunset to sunrise, or never; how dim, how
-  long it fades, and whether it goes black and white
-- **Sound:** on or off, volume, keep playing at night, and the hourly chime
+### Opening the settings page
 
-A new board starts at Christchurch, NZ, Celsius and km/h, dimming from 11pm to 5am, with no Wi-Fi.
+1. Put the board in demo mode: plug it in and touch the screen within 4 seconds. A board with no Wi-Fi saved (a new
+   one, or after the `X` serial command) starts in demo mode by itself.
+2. On a phone or laptop, join the Wi-Fi network **`weather32`** (it has no password). The top bar on the board takes
+   turns showing DEMO MODE, "Settings: Wi-Fi weather32" and "then open 192.168.4.1".
+3. The settings page usually opens by itself. If it doesn't, open **http://192.168.4.1** in a browser (type the
+   `http://`). If the phone says the network has no internet, choose to stay connected; it only serves this page.
+4. When you're done, plug the board in again without touching the screen. It leaves demo mode, and the `weather32`
+   network and the page go away; nothing listens for settings outside demo mode.
+
+While it's in demo mode the board also stays on your home Wi-Fi (if one is saved), which the town search needs, and
+the page can be reached on the board's home network address too.
+
+### What's on it
+
+**Wi-Fi**
+- The saved network's name, and whether a password is saved.
+- **Find networks** lists the networks the board can see, strongest first, marked strong, good or weak, and locked if
+  they need a password. Tap one to fill in its name, or type the name.
+- **Password**, then **Save and connect**. This is saved straight away (separately from the Save button) and the
+  board tries to join: the page shows Connecting, then Connected, or "Couldn't join" if the name or password is wrong
+  or the network isn't in range (it gives up after 20 seconds).
+- The password is kept on the board but never shown or sent back out, not even to this page. To change it, or to join
+  the same network again, type it again. Only 2.4 GHz networks work (the ESP32-S3 has no 5 GHz radio).
+
+**Location**
+- The current place and its time zone.
+- **Find a town:** type a name and Search (this needs the board to be on Wi-Fi; the lookup is Open-Meteo's free
+  geocoding). Pick from the matches, which show the region, country and time zone. Its latitude, longitude and time
+  zone fill in, including daylight saving; then press Save.
+- **Latitude and longitude** (under the fold) can be typed in decimal degrees instead, south and west negative
+  (latitude -90 to 90, longitude -180 to 180). Typed coordinates keep the current time zone.
+- A new place or new units fetch a new forecast straight away.
+
+**Units**
+- Temperature: °C or °F.
+- Wind: km/h, mph, m/s or knots.
+
+**Screen**
+- **Brightness by day:** 4-100%.
+- **Dim at night:** Never; Between these hours (with **From** and **Until**, on the hour); or Sunset to sunrise (from
+  the forecast's times). The hours show only for Between these hours.
+- When it dims: **Brightness at night** (how dim it gets), **Fade over** (0-120 minutes: it fades down over this time
+  from the start of the night, and back up so it's fully bright when the night ends), and **Black and white when dim**.
+- Touching the screen while it's dimmed wakes it fully for 2 minutes. Demo mode never dims.
+
+**Sound**
+- **Sound on**, and **Volume**: Low, Medium or High. These are the same settings the screen changes (a tap steps the
+  volume, a one-second hold turns sound off or on), so either can change them.
+- **Keep playing at night:** otherwise it's silent while the screen is dimmed.
+- **Chime on the hour:** two soft bell notes.
+
+Press **Save** at the bottom to keep the Location, Units, Screen and Sound settings; they take effect straight away.
+"Saved" shows beside it, or why not (for example a latitude out of range).
+
+### Defaults
+
+A new board starts with no Wi-Fi, at Christchurch, NZ (Pacific/Auckland), in °C and km/h, full brightness by day,
+dimming from 11pm to 5am to 7% over 30 minutes in black and white, with sound on at medium, silent at night and no
+chime. The `X` serial command puts it back to these.
 
 ## Build and flash
 
