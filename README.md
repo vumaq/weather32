@@ -14,7 +14,7 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
 - **Overnight:** the lowest temperature between 10pm and 7am, with an icon for the night's weather
 - **Tomorrow:** the high for the day after that night (shows "Today" between midnight and 7am), with its icon
 - **Full-screen effects** over a sky that matches the weather: layered rain with splashes and drops,
-  drizzle, snow with soft close-up flakes, lightning, drifting fog and shaded cumulus clouds, soft sun rays on clear days, twinkling stars and
+  drizzle, snow with soft close-up flakes, lightning, drifting fog and shaded cumulus clouds, shimmering shafts of sunlight on clear days, twinkling stars and
   shooting stars. Clouds and fog drift with the wind (speed and east/west direction, taking the screen as facing north)
 - **Dusk:** a warm evening sky for the 90 minutes before sunset, matched to the weather; night sky after sunset
 - **While loading:** until the first forecast arrives only the time is shown, over a cycle of the weather effects

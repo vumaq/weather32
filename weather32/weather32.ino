@@ -743,25 +743,6 @@ void buildSky(Kind k, bool day, bool dusk, bool loading) {
     uint16_t glow = dusk ? rgb(255, 140, 70) : day ? rgb(255, 196, 90) : rgb(150, 170, 230);
     softDisc(ICON_X, ICON_Y, 130, glow, dusk ? 80 : day ? 70 : 34);
   }
-  if (!loading && k == K_CLEAR && day) {  // soft god rays fanning out from the sun
-    uint16_t rc = dusk ? rgb(255, 176, 120) : rgb(255, 244, 214);
-    const float peak = dusk ? 95 : 85;
-    for (int y = 0; y < BAND_TOP; y++)
-      for (int x = 0; x < W; x++) {
-        float dx = x - ICON_X, dy = y - ICON_Y, d = sqrtf(dx * dx + dy * dy);
-        if (d < 50) continue;
-        float an = atan2f(dy, dx);
-        // a few broad beams of uneven width and strength, from overlapping waves round the sun
-        float v = 0.5f * sinf(an * 7 + 0.6f) + 0.35f * sinf(an * 11 + 2.1f) + 0.25f * sinf(an * 17 + 4.0f) + 0.1f;
-        if (v <= 0) continue;
-        v = v * v;                                             // soft-edged beams with dark gaps
-        float near = constrain((d - 50) / 90.0f, 0.0f, 1.0f);  // grow out from behind the glow
-        near = near * near * (3 - 2 * near);
-        float a = peak * v * near * expf(-d / 420.0f);
-        a += (BAYER[y & 3][x & 3] - 7.5f) * 0.5f;              // dither: the steps are 8 levels apart
-        if (a >= 1) blend(x, y, rc, (uint32_t)a);
-      }
-  }
   if (k == K_CLOUDY) drawCloudDeck(day, dusk);
   // the bottom band for the overnight low and the next day's high, with a soft top edge and a divider
   if (!loading) {
@@ -1256,7 +1237,7 @@ int dayPhase(const Weather &w, time_t now) {
 void previewSample(Weather &w, struct tm &lt, int code, int phase) {
   struct S { int code; float now, low, high; int lowCode, highCode; const char *change; float wind; };
   static const S SAMPLES[] = {
-      {0, 24, 11, 26, 0, 1, "Clear until tomorrow", 8},     {1, 22, 10, 23, 1, 2, "Cloud from 6pm", 10},
+      {0, 24, 11, 26, 0, 1, "Clear until tomorrow", 8},     {1, 22, 10, 23, 1, 2, "Cloud from 3am", 10},
       {2, 19, 9, 21, 2, 1, "Clearing overnight", 14},           {3, 15, 9, 17, 3, 61, "Rain from 3am", 18},
       {45, 9, 5, 16, 45, 1, "Clearing by noon", 4},         {48, 7, 3, 14, 45, 0, "Clearing at noon", 3},
       {51, 13, 9, 16, 3, 2, "Easing at 3pm", 16},            {53, 13, 9, 15, 61, 3, "Rain from 7pm", 18},
@@ -1287,6 +1268,44 @@ void previewSample(Weather &w, struct tm &lt, int code, int phase) {
     lt.tm_hour = HM[phase][0];
     lt.tm_min = HM[phase][1];
   }
+}
+
+// clear days: shafts of light from above that sway, split and merge like caustic rays under water.
+// They're drawn into `base` (sky + rays, then the icons and text on top), a quarter of the columns
+// each frame, so they cost little and stay behind everything else.
+static const int RAY_H = 236;              // shafts fade out just above the bottom band
+static const int RAY_SPAN = W + RAY_H / 2 + 2;  // the slant moves 1 px across for every 2 down
+void raysIntoBase(uint32_t ms, bool dusk) {
+  static uint8_t prof[RAY_SPAN], depth[RAY_H];
+  static int part = 0;
+  float t = ms / 1000.0f;
+  for (int u = 0; u < RAY_SPAN; u++) {
+    float v = 0.5f + (sinf(u * 0.035f + t * 0.45f) + 0.8f * sinf(u * 0.061f - t * 0.7f + 1.3f) +
+                      0.6f * sinf(u * 0.097f + t * 1.1f + 2.7f)) / 4.8f;  // 0..1
+    prof[u] = (uint8_t)(255 * v * v * v);                                 // many soft shafts, a few bright
+  }
+  for (int y = 0; y < RAY_H; y++) {  // brightest near the top, fading with depth, shimmering
+    float f = min(1.0f, (y + 6) / 30.0f) * powf(1 - (float)y / RAY_H, 1.4f);
+    f *= 0.78f + 0.22f * sinf(y * 0.07f - t * 2.4f);
+    depth[y] = (uint8_t)(f * 255);
+  }
+  const uint16_t rc = dusk ? rgb(255, 200, 150) : rgb(236, 248, 255);
+  const uint32_t peak = dusk ? 205 : 195;
+  for (int x = part * W / 4; x < (part + 1) * W / 4; x++) {  // one contiguous quarter: only its tiles get copied
+    uint16_t *b = px(base, x, 0), *sk = px(sky, x, 0), *fc = px(fgC, x, 0);
+    const uint8_t *fa = fgA + (b - base);
+    int u0 = x + RAY_H / 2;
+    for (int y = 0; y < RAY_H; y++) {
+      uint16_t c = sk[y];
+      uint32_t a = (prof[u0 - (y >> 1)] * depth[y] * peak) >> 16;  // further left the higher up: the slant
+      if (a) c = mix(c, rc, a);
+      uint8_t A = fa[y];
+      b[y] = !A ? c : A == 255 ? fc[y] : mix(c, fc[y], A);
+    }
+    for (int k = 0; k < 2; k++)
+      for (int ty = 0; ty <= (RAY_H - 1) / TS; ty++) dirtyMap[k][ty * TILES_X + x / TS] = 1;
+  }
+  part = (part + 1) & 3;
 }
 
 Kind shownKind = K_NONE;
@@ -1347,6 +1366,7 @@ void drawScreen() {
     fullDirty[0] = fullDirty[1] = true;
   }
 
+  if (kind == K_CLEAR && day && !loading) raysIntoBase(millis(), dusk);
   // start from base, restoring only what effects drew on last time this buffer was used
   uint32_t t0 = micros();
   int bi = fb == fbA ? 0 : 1;
