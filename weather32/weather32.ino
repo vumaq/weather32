@@ -89,6 +89,8 @@ uint16_t *fbA = nullptr;    // the two frame buffers
 uint16_t *fb = nullptr;     // being drawn
 uint16_t *fbOut = nullptr;  // being sent / last sent
 uint16_t *sky = nullptr;    // background for the current weather, rebuilt when it changes
+uint16_t *skyFrom = nullptr, *skyTo = nullptr;  // a change of sky cross-fades from one to the other
+const uint32_t SKY_FADE_MS = 1500;
 uint16_t *fgC = nullptr;    // foreground (icon, text) colour, rebuilt when what it shows changes
 uint8_t *fgA = nullptr;     // foreground alpha
 uint16_t *base = nullptr;   // sky with the foreground on top: what each frame starts from
@@ -401,6 +403,23 @@ void hourText(time_t t, char *out, size_t n) {
 
 // The next notable change in the next 12 hours, e.g. "Clearing at 5pm", "Rain from 9pm".
 // A change has to last at least two hours to count, so a one-hour blip isn't reported.
+// shorter names for the forecast line, so it has room for the wind after it
+const char *shortName(int c) {
+  switch (c) {
+    case 0: case 1: return "Clear skies";
+    case 2: return "Some cloud";
+    case 3: return "Cloudy";
+    case 56: case 57: return "Icy drizzle";
+    case 66: case 67: return "Icy rain";
+    case 77: case 85: case 86: return "Snow";
+    case 80: case 81: return "Showers";
+    case 82: return "Downpours";
+    case 95: return "Storms";
+    case 96: case 99: return "Hail";
+    default: return describe(c);
+  }
+}
+
 void nextChange(Weather &w, time_t now, JsonArray ht, JsonArray hc, JsonArray hd) {
   Group cur = groupOf(w.code);
   for (size_t i = 0; i + 1 < ht.size(); i++) {
@@ -416,13 +435,13 @@ void nextChange(Weather &w, time_t now, JsonArray ht, JsonArray hc, JsonArray hd
       bool night = (hd[i] | 1) == 0;
       snprintf(w.change, sizeof w.change, (cur == G_WET || cur == G_SNOW) ? "Dry from %s" : night ? "Clear skies from %s" : "Clearing at %s", at);
     } else if (g == G_CLOUD) {
-      snprintf(w.change, sizeof w.change, (cur == G_WET || cur == G_SNOW) ? "Easing at %s" : "Clouding over at %s", at);
+      snprintf(w.change, sizeof w.change, (cur == G_WET || cur == G_SNOW) ? "Easing at %s" : "Cloudy from %s", at);
     } else {
-      snprintf(w.change, sizeof w.change, "%s from %s", describe(c), at);
+      snprintf(w.change, sizeof w.change, "%s from %s", shortName(c), at);
     }
     return;
   }
-  snprintf(w.change, sizeof w.change, "No change for 12 hours");
+  snprintf(w.change, sizeof w.change, "No change for 12h");
 }
 
 bool fetchWeather(Weather &w) {
@@ -511,6 +530,12 @@ bool fetchWeather(Weather &w) {
   return ok;
 }
 
+// what the network side is doing, shown on the loading screen
+enum NetState { NS_WIFI, NS_NO_SSID, NS_JOIN_FAILED, NS_TIME, NS_FETCH, NS_FETCH_FAILED };
+volatile int netState = NS_WIFI;
+const int WIFI_X = -1, WIFI_SEEK = 100;  // drawWifiBars: refused/missing, connecting
+int previewLoad = -1;  // serial "L<n>": show the loading screen with message n (-1 off)
+
 void netTask(void *) {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -524,9 +549,18 @@ void netTask(void *) {
       wifiUp = up;
       USBSerial.printf("wifi: %s\n", up ? WiFi.localIP().toString().c_str() : "disconnected");
     }
+    if (!up) {
+      wl_status_t st = WiFi.status();
+      netState = st == WL_NO_SSID_AVAIL ? NS_NO_SSID : st == WL_CONNECT_FAILED ? NS_JOIN_FAILED : NS_WIFI;
+    } else if (!timeValid()) {
+      netState = NS_TIME;
+    } else if (!fetched && netState != NS_FETCH_FAILED) {
+      netState = NS_FETCH;
+    }
     if (up && timeValid() && (!fetched || millis() - lastFetch > WEATHER_EVERY_MS)) {
       Weather w;
       lastFetch = millis();
+      if (!fetched) netState = NS_FETCH;
       if (fetchWeather(w)) {
         fetched = true;
         xSemaphoreTake(weatherLock, portMAX_DELAY);
@@ -534,6 +568,7 @@ void netTask(void *) {
         xSemaphoreGive(weatherLock);
       } else {
         lastFetch = millis() - WEATHER_EVERY_MS + 60000;  // retry in a minute
+        if (!fetched) netState = NS_FETCH_FAILED;
       }
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -1156,11 +1191,34 @@ void drawEffect() {
 }
 
 // ---- screen ------------------------------------------------------------------------------
-void drawWifiBars(int right, int baseline, int bars) {  // four signal bars
+// an anti-aliased line `r` px either side of its centre line
+void lineAA(float x0, float y0, float x1, float y1, float r, uint16_t c, uint8_t alpha) {
+  float vx = x1 - x0, vy = y1 - y0, ll = vx * vx + vy * vy;
+  for (int y = (int)min(y0, y1) - 2; y <= (int)max(y0, y1) + 2; y++)
+    for (int x = (int)min(x0, x1) - 2; x <= (int)max(x0, x1) + 2; x++) {
+      float fx = x + 0.5f, fy = y + 0.5f, t = constrain(((fx - x0) * vx + (fy - y0) * vy) / ll, 0.0f, 1.0f);
+      float dx = fx - (x0 + vx * t), dy = fy - (y0 + vy * t);
+      float cov = constrain(r + 0.5f - sqrtf(dx * dx + dy * dy), 0.0f, 1.0f);
+      if (cov > 0) blend(x, y, c, (uint32_t)(cov * alpha));
+    }
+}
+
+// four signal bars: 0-4 lit; WIFI_SEEK + n: connecting, n lit; WIFI_X: dim with an X
+void drawWifiBars(int right, int baseline, int bars) {
+  int lit = bars >= WIFI_SEEK ? bars - WIFI_SEEK : bars == WIFI_X ? 0 : bars;
   for (int i = 0; i < 4; i++) {
     int h = 6 + i * 4, x = right - (4 - i) * 7 + 2;
     for (int y = baseline - h; y < baseline; y++)
-      for (int xx = x; xx < x + 4; xx++) blend(xx, y, C_WHITE, i < bars ? 255 : 70);
+      for (int xx = x; xx < x + 4; xx++) blend(xx, y, C_WHITE, i < lit ? 255 : 70);
+  }
+  if (bars == WIFI_X) {  // a small X over the short bars
+    float cx = right - 20, cy = baseline - 5, r = 4.5f;
+    for (int pass = 0; pass < 2; pass++) {
+      float o = pass ? 0 : 1, w = pass ? 1.1f : 2.2f;
+      uint16_t c = pass ? rgb(255, 120, 110) : 0;
+      lineAA(cx - r + o, cy - r + o, cx + r + o, cy + r + o, w, c, pass ? 255 : 150);
+      lineAA(cx - r + o, cy + r + o, cx + r + o, cy - r + o, w, c, pass ? 255 : 150);
+    }
   }
 }
 
@@ -1183,19 +1241,35 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     snprintf(buf, sizeof buf, "%s  %d:%02d%s", wd, h12 ? h12 : 12, lt.tm_min, lt.tm_hour >= 12 ? "pm" : "am");
     drawTextS(fTop, buf, LEFT_X, 50, C_WHITE);
   } else {
-    drawTextS(fTop, wifiUp ? "Syncing time..." : "Connecting...", LEFT_X, 50, rgb(220, 220, 220));
   }
   drawWifiBars(RIGHT_X, 49, bars);
 
   // left: icon with the conditions and the next change under it; right: the temperature
   // until the first forecast arrives only the top bar is shown, over the cycling effects
   bool preview = previewCode != -2;
-  if (!w.ok && !preview) {
+  if (!w.ok && !preview) {  // loading: say what it's doing, in the middle
+    char l1[40], l2[48];
+    const char *a = "", *b = "";
+    bool busy = true;
+    switch (previewLoad >= 0 ? previewLoad : netState) {
+      case NS_NO_SSID: a = "Wi-Fi network not found"; b = WIFI_SSID; busy = false; break;
+      case NS_JOIN_FAILED: a = "Couldn't join Wi-Fi"; b = "Check the password in secrets.h"; busy = false; break;
+      case NS_TIME: a = "Getting the time"; b = "From internet time servers"; break;
+      case NS_FETCH: a = "Getting the forecast"; b = "From Open-Meteo"; break;
+      case NS_FETCH_FAILED: a = "Forecast didn't load"; b = "Trying again in a minute"; busy = false; break;
+      default: a = "Connecting to Wi-Fi"; b = WIFI_SSID; break;
+    }
+    int dots = busy ? (millis() / 500) % 4 : 0;  // animated while it's working
+    snprintf(l1, sizeof l1, "%s%.*s", a, dots, "...");
+    strlcpy(l2, b, sizeof l2);
+    int x = W / 2 - textWidth(fCond, a) / 2;  // centred on the text without the dots, so it doesn't jump
+    drawTextS(fCond, l1, x, 168, C_WHITE);
+    drawTextS(fSub, l2, W / 2, 200, rgb(222, 230, 245), CENTER);
     fgMode = false;
     return;
   }
   drawIconAt(ICON_IMGS[code >= 0 ? iconFor(code, day) : ICON_NOT_AVAILABLE], LEFT_X, ICON_Y);
-  drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 7, 184, C_WHITE, RIGHT);  // +7: the degree ring lines up with the Wi-Fi bars
+  drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 7, 176, C_WHITE, RIGHT);  // +7: the degree ring lines up with the Wi-Fi bars
   drawTextS(fCond, describe(code), LEFT_X, 194, C_WHITE);
   // the next change, then the wind: "Clear skies from 1am. [wind] 23 km/h ↘", the arrow pointing the way
   // it blows; the unit, then the wind, are left out if the line would be too wide
@@ -1204,15 +1278,19 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   snprintf(head, sizeof head, "%s.", w.change);
   int hx = LEFT_X + drawTextS(fSub, head, LEFT_X, 221, subC);
   if (!isnan(w.wind)) {
-    const int GAP = 7, AW = 16, cy = 221 - 8;  // arrow box; middle of the lowercase letters
+    const int GAP = 5, AW = 16, cy = 221 - 8;  // arrow box; middle of the lowercase letters
     int sp = (int)lroundf(w.wind);
     bool calm = sp < 1, arrow = !calm && !isnan(w.windDir);
     char full[24], bare[12];
     if (calm) snprintf(full, sizeof full, "calm"), strlcpy(bare, full, sizeof bare);
     else snprintf(full, sizeof full, "%d %s", sp, WIND_LABEL), snprintf(bare, sizeof bare, "%d", sp);
-    int lead = GAP + WIND_IMG.w + 6, tail = arrow ? GAP + AW : 0, room = RIGHT_X - hx;
-    const char *txt = lead + textWidth(fSub, full) + tail <= room ? full
-                      : lead + textWidth(fSub, bare) + tail <= room ? bare : nullptr;
+    int lead = GAP + WIND_IMG.w + 4, room = RIGHT_X - hx;
+    // the speed and unit come first; if it's too long, the arrow goes, then the unit
+    int wf = lead + textWidth(fSub, full), wb = lead + textWidth(fSub, bare), tail = GAP + AW;
+    const char *txt = nullptr;
+    if (wf + (arrow ? tail : 0) <= room) txt = full;
+    else if (wf <= room) txt = full, arrow = false;
+    else if (wb <= room) txt = bare, arrow = false;
     if (txt) {
       drawIconTint(WIND_IMG, hx + GAP + 1, cy + 2, 0, 110);  // soft shadow, like the text's
       drawIconTint(WIND_IMG, hx + GAP, cy, subC, 255);
@@ -1403,6 +1481,7 @@ void drawScreen() {
   xSemaphoreTake(weatherLock, portMAX_DELAY);
   w = weather;
   xSemaphoreGive(weatherLock);
+  if (previewLoad >= 0) w.ok = false;  // loading screen preview
   // no forecast yet: cycle through the effects (clear, partly cloudy, cloudy, fog, drizzle, rain, snow, storm)
   static const int CYCLE[] = {0, 2, 3, 45, 53, 63, 75, 95};
   bool loading = !w.ok && previewCode == -2;
@@ -1417,8 +1496,20 @@ void drawScreen() {
   setWind(w);
   fxDusk = dusk;
   bool newBase = false;
+  const size_t n = (size_t)W * H;
+  static bool fading = false;
+  static uint32_t fadeStart = 0;
   if (kind != shownKind || day != shownDay || dusk != shownDusk || loading != shownLoading || skyDirty) {
+    // cross-fade from whatever is showing (part way through a fade included) to the new sky
+    bool first = shownKind == K_NONE;
+    if (!first) memcpy(skyFrom, sky, n * 2);
     buildSky(kind, day, dusk, loading);
+    if (!first) {
+      memcpy(skyTo, sky, n * 2);
+      memcpy(sky, skyFrom, n * 2);
+      fading = true;
+      fadeStart = millis();
+    }
     shownKind = kind;
     shownDay = day;
     shownDusk = dusk;
@@ -1426,19 +1517,36 @@ void drawScreen() {
     skyDirty = false;
     newBase = true;
   }
+  if (fading) {
+    uint32_t t = millis() - fadeStart;
+    if (t >= SKY_FADE_MS) {
+      memcpy(sky, skyTo, n * 2);
+      fading = false;
+    } else {
+      float e = (float)t / SKY_FADE_MS;
+      uint32_t a = (uint32_t)(e * e * (3 - 2 * e) * 255);  // eased
+      for (size_t i = 0; i < n; i++) sky[i] = mix(skyFrom[i], skyTo[i], a);
+    }
+    newBase = true;
+  }
   setEffect(kind, intensity(code), day);
 
   // foreground: rebuilt only when something on it changes
-  int bars = !wifiUp ? 0 : wifiRssi > -55 ? 4 : wifiRssi > -65 ? 3 : wifiRssi > -75 ? 2 : 1;
+  // Wi-Fi: signal bars; while connecting they fill in turn; an X if the network is missing or refused
+  int ns = previewLoad >= 0 ? previewLoad : netState;
+  bool offline = previewLoad >= 0 ? ns <= NS_JOIN_FAILED : !wifiUp;
+  int bars = !offline ? (wifiRssi > -55 ? 4 : wifiRssi > -65 ? 3 : wifiRssi > -75 ? 2 : 1)
+             : ns == NS_NO_SSID || ns == NS_JOIN_FAILED ? WIFI_X
+                                                        : WIFI_SEEK + (millis() / 350) % 5;
   uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
-                 (uint32_t)code * 131 + day * 3 + wifiUp + (previewCode != -2) * 7919;
+                 (uint32_t)code * 131 + day * 3 + wifiUp + (previewCode != -2) * 7919 +
+                 (w.ok ? 0 : (previewLoad >= 0 ? previewLoad : netState) * 104729 + (millis() / 500) % 4 * 1299709);  // loading text and its dots
   static uint32_t fgKey = 0xFFFFFFFF;
   if (key != fgKey) {
     fgKey = key;
     drawForeground(w, code, day, lt, bars);
     newBase = true;
   }
-  const size_t n = (size_t)W * H;
   if (newBase) {  // base = sky with the foreground on top
     for (size_t i = 0; i < n; i++) {
       uint8_t a = fgA[i];
@@ -1621,6 +1729,9 @@ void pollSerial() {
         USBSerial.printf("preview code %d\n", previewCode);
       } else if (line == "N" || line == "D" || line == "E" || line == "A") {
         previewDay = line == "A" ? -1 : line == "E" ? 2 : line == "D";
+      } else if (line.length() && line[0] == 'L') {
+        previewLoad = line.length() > 1 ? line.substring(1).toInt() : -1;
+        USBSerial.printf("loading preview %d\n", previewLoad);
       } else if (line == "M") {
         forceNight = forceNight == 1 ? 0 : 1;
         wakeUntil = 0;
@@ -1669,8 +1780,10 @@ void setup() {
   fgC = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   fgA = (uint8_t *)heap_caps_aligned_alloc(16, bytes / 2, MALLOC_CAP_SPIRAM);
   base = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
+  skyFrom = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
+  skyTo = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   fbA = fb;
-  if (!fb || !fbOut || !sky || !fgC || !fgA || !base) USBSerial.println("out of PSRAM for frame buffers");
+  if (!fb || !fbOut || !sky || !fgC || !fgA || !base || !skyFrom || !skyTo) USBSerial.println("out of PSRAM for frame buffers");
   USBSerial.printf("weather32: board %s, RTC %s\n", v2 ? "V2 (CO5300)" : "original (SH8601)", rtcOk ? "ok" : "MISSING");
 
   bufferFree = xSemaphoreCreateBinary();

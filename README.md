@@ -69,6 +69,7 @@ The defaults are Christchurch, NZ, Celsius and km/h, dimming from 11pm to 5am.
 | `W<code>` | Preview a weather code with sample temperatures and forecast: `W63` rain, `W53` drizzle, `W75` snow, `W95` storm, `W45` fog, `W2` partly cloudy, `W0` clear |
 | `W` | Back to the real weather |
 | `N` / `D` / `E` / `A` | Preview night / day / evening (dusk) / automatic |
+| `L<n>` / `L` | Preview the loading screen message n (0 Wi-Fi, 1 network not found, 2 couldn't join, 3 time, 4 forecast, 5 forecast failed) / back to normal |
 | `M` | Toggle the overnight dim black-and-white mode |
 | `S` | Send a screenshot (`tools/screenshot.py out.png`) |
 

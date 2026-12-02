@@ -23,8 +23,8 @@ SVG_URL = "https://raw.githubusercontent.com/basmilius/weather-icons/v2.0.0/desi
 
 ICON_SIZE = 150  # rendered box; icons have their own padding inside it
 SMALL_SIZE = 66  # small icons in the bottom panels
-BIG_SCALE = {"clear-day": 0.84}
-WIND_SIZE = 40  # the wind icon on the forecast line (tinted like the text, so only its shape is kept)  # big icons drawn smaller in their box: the sun fills it edge to edge
+BIG_SCALE = {"clear-day": 0.84, "thunderstorms-day-rain": 0.9}
+WIND_SIZE = 34  # the wind icon on the forecast line (tinted like the text, so only its shape is kept)  # big icons drawn smaller in their box: the sun fills it edge to edge
 ICONS = [
     "clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night", "overcast",
     "fog-day", "fog-night", "drizzle", "sleet", "rain", "snow",
