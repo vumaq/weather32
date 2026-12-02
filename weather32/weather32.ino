@@ -724,16 +724,27 @@ void buildSky(Kind k, bool day, bool dusk, bool loading) {
   }
   // warm sun glow / cool moon glow behind the icon (not behind the partly cloudy sun: it greys the sky there)
   if (!loading && (k == K_CLEAR || (k == K_PARTLY && !day))) {
-    uint16_t glow = dusk ? rgb(255, 140, 70) : day ? rgb(255, 196, 90) : rgb(150, 170, 230);
-    softDisc(ICON_X, ICON_Y, 130, glow, dusk ? 80 : day ? 70 : 34);
+    // by day a near-white glow that just brightens the blue (yellow mixed into blue turns it grey),
+    // dithered so it fades out with no rings
+    uint16_t glow = dusk ? rgb(255, 140, 70) : day ? rgb(250, 248, 236) : rgb(150, 170, 230);
+    const float R = 130, peak = dusk ? 80 : day ? 60 : 34;
+    for (int y = max(0, ICON_Y - (int)R); y < min(H, ICON_Y + (int)R); y++)
+      for (int x = max(0, ICON_X - (int)R); x < min(W, ICON_X + (int)R); x++) {
+        float d = sqrtf((float)(x - ICON_X) * (x - ICON_X) + (float)(y - ICON_Y) * (y - ICON_Y)) / R;
+        if (d >= 1) continue;
+        float a = peak * (1 - d) * (1 - d) + (BAYER[y & 3][x & 3] - 7.5f) * 0.55f;
+        if (a >= 1) blend(x, y, glow, (uint32_t)a);
+      }
   }
   if (k == K_CLOUDY) drawCloudDeck(day, dusk);
   // the bottom band for the overnight low and the next day's high, with a soft top edge and a divider
   if (!loading) {
     uint16_t bc = k == K_NONE ? C_WHITE : 0;
     int ba = k == K_NONE ? 22 : 90;
-    for (int y = BAND_TOP - 2; y < H; y++) {  // the background starts 2 px above BAND_TOP; its contents don't move
-      int a = ba * min(y - (BAND_TOP - 2) + 1, 10) / 10;
+    // the background starts at BAND_TOP, halfway between the forecast line above (last row 220) and the
+    // labels below (first row 267), with a 2-row soft edge
+    for (int y = BAND_TOP; y < H; y++) {
+      int a = ba * min(y - BAND_TOP + 1, 2) / 2;
       for (int x = 0; x < W; x++) blend(x, y, bc, a);
     }
     for (int y = BAND_TOP + 18; y < H - 18; y++) blend(HALF, y, C_WHITE, 45);
@@ -1173,7 +1184,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   const int GAP = 12;  // between the small icon and its temperature
   for (int i = 0; i < 2; i++) {
     int x0 = i == 0 ? LEFT_X : HALF + PAD;
-    drawText(fLabel, i == 0 ? "Tonight's Low" : (w.ok && w.highIsToday ? "Today's High" : "Tomorrow's High"), x0, BAND_TOP + 39,
+    drawText(fLabel, i == 0 ? "Tonight's Low" : (w.ok && w.highIsToday ? "Today's High" : "Tomorrow's High"), x0, BAND_TOP + 37,
              i == 0 ? cool : warm);
     int c = i == 0 ? w.lowCode : w.highCode;
     int tx = x0;
