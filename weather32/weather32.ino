@@ -34,18 +34,12 @@
 #include "SensorPCF85063.hpp"
 #include "pin_config.h"
 #include "audio.h"
-#include <Preferences.h>
 #include "types.h"
-#include "config.h"   // location, time zone, units, brightness
-#include "secrets.h"  // WIFI_SSID, WIFI_PASS (not in git, see secrets.example.h)
+#include "settings.h"  // kept on the board; changed from the settings page in demo mode
 #include "icons.h"
 #include "fonts.h"
 
 // ---- settings -------------------------------------------------------------
-static const bool FAHRENHEIT = !strcmp(TEMP_UNIT, "fahrenheit");
-// km/h -> WIND_UNIT, and the label shown after the speed
-static const float WIND_PER_KMH = !strcmp(WIND_UNIT, "mph") ? 0.6214f : !strcmp(WIND_UNIT, "ms") ? 0.2778f : !strcmp(WIND_UNIT, "kn") ? 0.54f : 1;
-static const char *WIND_LABEL = !strcmp(WIND_UNIT, "mph") ? "mph" : !strcmp(WIND_UNIT, "ms") ? "m/s" : !strcmp(WIND_UNIT, "kn") ? "kn" : "km/h";
 static const int NIGHT_START = 22, NIGHT_END = 7;  // overnight low window, local hours
 static const uint32_t WEATHER_EVERY_MS = 15UL * 60 * 1000;
 static const uint32_t WAKE_MS = 2UL * 60 * 1000;  // long press wakes it this long
@@ -108,7 +102,7 @@ uint8_t *dirty = dirtyMap[0];  // map for fb
 SemaphoreHandle_t bufferFree, frameReady;
 uint16_t *volatile frameToSend = nullptr;
 volatile bool monoFrame = false;
-volatile int wantBrightness = DAY_BRIGHTNESS;
+volatile int wantBrightness = 255;
 volatile uint32_t framesSent = 0, flushUsTotal = 0;
 
 static inline size_t idx(int x, int y) { return (size_t)(W - 1 - x) * NW + y; }
@@ -455,11 +449,11 @@ void nextChange(Weather &w, time_t now, JsonArray ht, JsonArray hc, JsonArray hd
 }
 
 bool fetchWeather(Weather &w) {
-  String url = String("https://api.open-meteo.com/v1/forecast?latitude=") + LATITUDE + "&longitude=" + LONGITUDE +
+  String url = String("https://api.open-meteo.com/v1/forecast?latitude=") + cfg.lat + "&longitude=" + cfg.lon +
                "&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,is_day"
                "&daily=temperature_2m_max,weather_code,sunrise,sunset"
                "&timezone=auto&timeformat=unixtime&past_days=1&forecast_days=3"
-               "&temperature_unit=" TEMP_UNIT "&wind_speed_unit=" WIND_UNIT;
+               "&temperature_unit=" + (cfg.fahrenheit ? "fahrenheit" : "celsius") + "&wind_speed_unit=" + windApi();
   NetworkClientSecure client;
   client.setInsecure();            // public weather data only; nothing private is sent
   client.setHandshakeTimeout(15);  // seconds; a stalled server must not block the weather forever
@@ -540,24 +534,39 @@ bool fetchWeather(Weather &w) {
   return ok;
 }
 
+#include "portal.h"
+
 // what the network side is doing, shown on the loading screen
 enum NetState { NS_WIFI, NS_NO_SSID, NS_JOIN_FAILED, NS_TIME, NS_FETCH, NS_FETCH_FAILED };
 volatile int netState = NS_WIFI;
+volatile bool refetchWeather = false;  // a new place or units from the settings page
 float dimNow = 0;  // 0 day .. 1 fully dimmed for the night (set by updateMode)
-// sound: on or off, and one of three volumes; tap and hold change them, and they're kept over a restart
-Preferences prefs;
-bool soundOn = true;
-int volLevel = 1;
 const int WIFI_X = -1, WIFI_SEEK = 100;  // drawWifiBars: refused/missing, connecting
 int previewLoad = -1;  // serial "L<n>": show the loading screen with message n (-1 off)
 
 void netTask(void *) {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  uint32_t lastFetch = 0;
+  if (cfg.ssid[0]) WiFi.begin(cfg.ssid, cfg.pass);
+  uint32_t lastFetch = 0, lastTick = 0;
   bool fetched = false;
   for (;;) {
+    // demo mode: the settings page (its own Wi-Fi network), answered often
+    if (demoMode && !portal::on) {
+      WiFi.setAutoReconnect(false);  // retrying a network that isn't there makes the setup network drop
+      portal::begin();
+      portal::join();
+    }
+    portal::poll();
+    if (millis() - lastTick < 1000) {
+      vTaskDelay(pdMS_TO_TICKS(demoMode ? 5 : 100));
+      continue;
+    }
+    lastTick = millis();
+    if (refetchWeather) {  // a new place or units: fetch now
+      refetchWeather = false;
+      fetched = false;
+    }
     bool up = WiFi.status() == WL_CONNECTED;
     if (up) wifiRssi = WiFi.RSSI();
     if (up != wifiUp) {
@@ -572,7 +581,8 @@ void netTask(void *) {
     } else if (!fetched && netState != NS_FETCH_FAILED) {
       netState = NS_FETCH;
     }
-    if (up && timeValid() && (!fetched || millis() - lastFetch > WEATHER_EVERY_MS)) {
+    // (not in demo mode, which shows made-up weather: a fetch would hold up the settings page)
+    if (up && timeValid() && !demoMode && (!fetched || millis() - lastFetch > WEATHER_EVERY_MS)) {
       Weather w;
       lastFetch = millis();
       if (!fetched) netState = NS_FETCH;
@@ -586,7 +596,6 @@ void netTask(void *) {
         if (!fetched) netState = NS_FETCH_FAILED;
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(1000));
   }
 }
 
@@ -909,7 +918,7 @@ void setWind(const Weather &w) {
     windMul = 1;
     return;
   }
-  float m = constrain(w.wind / WIND_PER_KMH / 15.0f, 0.25f, 4.0f);
+  float m = constrain(w.wind / windPerKmh() / 15.0f, 0.25f, 4.0f);
   windMul = (!isnan(w.windDir) && sinf(w.windDir * DEG_TO_RAD) > 0) ? -m : m;  // from the east: leftwards
 }
 
@@ -1383,8 +1392,9 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   fgMode = true;
   // top bar: weekday + time left, Wi-Fi bars right
   char buf[40];
-  if (demoMode) {
-    drawTextS(fTop, "DEMO MODE", LEFT_X, 50, C_WHITE);
+  if (demoMode) {  // and, in turn, how to reach the settings page
+    static const char *MSG[3] = {"DEMO MODE", "Settings: Wi-Fi weather32", "then open 192.168.4.1"};
+    drawTextS(fTop, MSG[millis() / 3000 % 3], LEFT_X, 50, C_WHITE);
   } else if (timeValid()) {
     char wd[4];
     strftime(wd, sizeof wd, "%a", &lt);
@@ -1394,7 +1404,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   } else {
   }
   drawWifiBars(RIGHT_X, 49, bars);
-  if (SOUND && audio::ok) drawSpeaker(RIGHT_X - 36, 49, soundOn, volLevel);
+  if (audio::ok) drawSpeaker(RIGHT_X - 36, 49, cfg.sound, cfg.volume);
 
   // left: icon with the conditions and the next change under it; right: the temperature
   // until the first forecast arrives only the top bar is shown, over the cycling effects
@@ -1404,12 +1414,12 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     const char *a = "", *b = "";
     bool busy = true;
     switch (previewLoad >= 0 ? previewLoad : netState) {
-      case NS_NO_SSID: a = "Wi-Fi network not found"; b = WIFI_SSID; busy = false; break;
-      case NS_JOIN_FAILED: a = "Couldn't join Wi-Fi"; b = "Check the password in secrets.h"; busy = false; break;
+      case NS_NO_SSID: a = "Wi-Fi network not found"; b = cfg.ssid; busy = false; break;
+      case NS_JOIN_FAILED: a = "Couldn't join Wi-Fi"; b = "Check the password (in demo mode)"; busy = false; break;
       case NS_TIME: a = "Getting the time"; b = "From internet time servers"; break;
       case NS_FETCH: a = "Getting the forecast"; b = "From Open-Meteo"; break;
       case NS_FETCH_FAILED: a = "Forecast didn't load"; b = "Trying again in a minute"; busy = false; break;
-      default: a = "Connecting to Wi-Fi"; b = WIFI_SSID; break;
+      default: a = "Connecting to Wi-Fi"; b = cfg.ssid; break;
     }
     int dots = busy ? (millis() / 500) % 4 : 0;  // animated while it's working
     snprintf(l1, sizeof l1, "%s%.*s", a, dots, "...");
@@ -1435,7 +1445,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     bool calm = sp < 1, arrow = !calm && !isnan(w.windDir);
     char full[24], bare[12];
     if (calm) snprintf(full, sizeof full, "calm"), strlcpy(bare, full, sizeof bare);
-    else snprintf(full, sizeof full, "%d %s", sp, WIND_LABEL), snprintf(bare, sizeof bare, "%d", sp);
+    else snprintf(full, sizeof full, "%d %s", sp, windLabel()), snprintf(bare, sizeof bare, "%d", sp);
     int lead = GAP + WIND_IMG.w + 4, room = RIGHT_X - hx;
     // the speed and unit come first; if it's too long, the arrow goes, then the unit
     int wf = lead + textWidth(fSub, full), wb = lead + textWidth(fSub, bare), tail = GAP + AW;
@@ -1507,9 +1517,9 @@ void previewSample(Weather &w, struct tm &lt, int code, int phase) {
   w.now = m->now - (phase == 0 ? 5 : phase == 2 ? 2 : 0);  // cooler at night and dusk
   w.low = m->low;
   w.high = m->high;
-  if (FAHRENHEIT)
+  if (cfg.fahrenheit)
     for (float *t : {&w.now, &w.low, &w.high}) *t = *t * 1.8f + 32;
-  w.wind = m->wind * WIND_PER_KMH;
+  w.wind = m->wind * windPerKmh();
   w.windDir = 300 - code * 7 % 120;  // westerly to north-westerly
   w.lowCode = m->lowCode;
   w.highCode = m->highCode;
@@ -1696,12 +1706,12 @@ void drawScreen() {
   {
     int in = intensity(code);
     float rainLv = kind == K_DRIZZLE ? 0.12f + 0.08f * in : kind == K_RAIN ? 0.35f + 0.17f * in : kind == K_STORM ? 0.9f : 0;
-    float kmh = isnan(w.wind) ? 0 : w.wind / WIND_PER_KMH;
+    float kmh = isnan(w.wind) ? 0 : w.wind / windPerKmh();
     audio::wantRain = rainLv;
     audio::wantWind = constrain((kmh - 15) / 40, 0.0f, 1.0f);
-    audio::quiet = !soundOn || loading || (!SOUND_WHEN_DIM && dimNow > 0);
+    audio::quiet = !cfg.sound || loading || (!cfg.soundWhenDim && dimNow > 0);
     static int chimedHour = -1;
-    if (HOURLY_CHIME && timeValid() && lt.tm_min == 0 && lt.tm_hour != chimedHour && !audio::quiet) audio::chimeReq++;
+    if (cfg.chime && timeValid() && lt.tm_min == 0 && lt.tm_hour != chimedHour && !audio::quiet) audio::chimeReq++;
     if (timeValid() && lt.tm_min == 0) chimedHour = lt.tm_hour;
   }
 
@@ -1709,12 +1719,13 @@ void drawScreen() {
   // Wi-Fi: signal bars; while connecting they fill in turn; an X if the network is missing or refused
   int ns = previewLoad >= 0 ? previewLoad : netState;
   bool offline = previewLoad >= 0 ? ns <= NS_JOIN_FAILED : !wifiUp;
+  if (!cfg.ssid[0] && previewLoad < 0) ns = NS_JOIN_FAILED;  // no network saved: the X, not "connecting"
   int bars = !offline ? (wifiRssi > -55 ? 4 : wifiRssi > -65 ? 3 : wifiRssi > -75 ? 2 : 1)
              : ns == NS_NO_SSID || ns == NS_JOIN_FAILED ? WIFI_X
                                                         : WIFI_SEEK + (millis() / 350) % 5;
   uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
                  (uint32_t)code * 131 + day * 3 + wifiUp + (previewCode != -2) * 7919 +
-                 (soundOn * 3 + volLevel + 1) * 15485863 +
+                 (cfg.sound * 3 + cfg.volume + 1) * 15485863 + (demoMode ? millis() / 3000 % 3 + 1 : 0) * 7 +
                  (w.ok ? 0 : (previewLoad >= 0 ? previewLoad : netState) * 104729 + (millis() / 500) % 4 * 1299709);  // loading text and its dots
   static uint32_t fgKey = 0xFFFFFFFF;
   if (key != fgKey) {
@@ -1804,11 +1815,11 @@ uint8_t touchAddr = 0;
 int forceNight = -1;  // -1 auto, 0 off, 1 on (serial "M")
 uint32_t wakeUntil = 0;
 
-// how dim it should be in a night from start to end: ramps up over the first DIM_FADE_MINUTES and back
+// how dim it should be in a night from start to end: ramps up over the first cfg.fadeMinutes and back
 // down over the last, so the day either side is at full brightness
 float nightLevel(time_t now, time_t start, time_t end) {
   if (now < start || now >= end) return 0;
-  const float fade = DIM_FADE_MINUTES * 60.0f;
+  const float fade = cfg.fadeMinutes * 60.0f;
   if (fade <= 0) return 1;
   return min(1.0f, min((now - start) / fade, (end - now) / fade));
 }
@@ -1826,9 +1837,9 @@ time_t atHour(const struct tm &today, int h, int days) {
 // 0 = day brightness .. 1 = fully dimmed for the night
 float dimLevel() {
   if (forceNight >= 0) return forceNight;
-  if (DIM_MODE == 0 || !timeValid()) return 0;
+  if (cfg.dimMode == 0 || !timeValid()) return 0;
   time_t now = time(nullptr);
-  if (DIM_MODE == 2) {  // sunset to sunrise, from the forecast's times
+  if (cfg.dimMode == 2) {  // sunset to sunrise, from the forecast's times
     time_t rise[4], set[4];
     int n;
     xSemaphoreTake(weatherLock, portMAX_DELAY);
@@ -1844,10 +1855,10 @@ float dimLevel() {
   }
   struct tm lt;
   localtime_r(&now, &lt);
-  if (DIM_END_HOUR > DIM_START_HOUR) return nightLevel(now, atHour(lt, DIM_START_HOUR, 0), atHour(lt, DIM_END_HOUR, 0));
+  if (cfg.dimEnd > cfg.dimStart) return nightLevel(now, atHour(lt, cfg.dimStart, 0), atHour(lt, cfg.dimEnd, 0));
   // the night crosses midnight: the one that started yesterday, or the one starting today
-  return max(nightLevel(now, atHour(lt, DIM_START_HOUR, -1), atHour(lt, DIM_END_HOUR, 0)),
-             nightLevel(now, atHour(lt, DIM_START_HOUR, 0), atHour(lt, DIM_END_HOUR, 1)));
+  return max(nightLevel(now, atHour(lt, cfg.dimStart, -1), atHour(lt, cfg.dimEnd, 0)),
+             nightLevel(now, atHour(lt, cfg.dimStart, 0), atHour(lt, cfg.dimEnd, 1)));
 }
 
 bool touched() {  // FT3168 and CST820 both report the number of touch points in register 0x02
@@ -1859,25 +1870,24 @@ bool touched() {  // FT3168 and CST820 both report the number of touch points in
   return (Wire.read() & 0x0F) > 0;
 }
 
-uint32_t saveAt = 0;
-
-void saveSound() {
-  if (!saveAt || (long)(millis() - saveAt) < 0) return;
-  saveAt = 0;
-  uint32_t t = millis();
-  if (prefs.getBool("sound", true) != soundOn) prefs.putBool("sound", soundOn);
-  if (prefs.getUChar("vol", 255) != volLevel) prefs.putUChar("vol", volLevel);
-  USBSerial.printf("sound settings kept (%lu ms)\n", (unsigned long)(millis() - t));
+// sound on or off, and one of three volumes: a hold and a tap on the screen (or the settings page)
+void setSound(bool on, int level) {
+  cfg.sound = on;
+  cfg.volume = constrain(level, 0, 2);
+  if (audio::ok) audio::setVolume(VOLUME_LEVELS[cfg.volume]);
+  if (cfg.sound) audio::blipReq++;  // at the new volume
+  saveSoon(4000);  // kept once the tapping stops: writing to flash stalls the screen briefly
+  USBSerial.printf("sound: %s, volume %d\n", cfg.sound ? "on" : "off", cfg.volume + 1);
 }
 
-void setSound(bool on, int level) {
-  soundOn = on && SOUND;
-  volLevel = constrain(level, 0, 2);
-  static const int LEVELS[3] = VOLUME_LEVELS;
-  if (audio::ok) audio::setVolume(LEVELS[volLevel]);
-  if (soundOn) audio::blipReq++;  // at the new volume
-  saveAt = millis() + 4000;  // kept once the tapping stops: writing to flash stalls the screen briefly
-  USBSerial.printf("sound: %s, volume %d\n", soundOn ? "on" : "off", volLevel + 1);
+// after the settings page changes something: the clock's time zone, the volume, and (for a new place or
+// units) a new forecast
+void applySettings(bool forecastChanged) {
+  setenv("TZ", cfg.tz, 1);
+  tzset();
+  if (audio::ok) audio::setVolume(VOLUME_LEVELS[cfg.volume]);
+  if (forecastChanged) refetchWeather = true;
+  USBSerial.printf("settings: %s (%s, %s), %s\n", cfg.place, cfg.lat, cfg.lon, cfg.tzName);
 }
 
 void pollTouch() {
@@ -1901,10 +1911,10 @@ void pollTouch() {
     }
     if (!held && !waking && millis() - downSince >= HOLD_MS) {  // hold: sound off / on
       held = true;
-      setSound(!soundOn, volLevel);
+      setSound(!cfg.sound, cfg.volume);
     }
   } else {
-    if (downSince && !held && !waking) setSound(true, soundOn ? (volLevel + 1) % 3 : volLevel);  // tap: next volume
+    if (downSince && !held && !waking) setSound(true, cfg.sound ? (cfg.volume + 1) % 3 : cfg.volume);  // tap: next volume
     downSince = 0;
     held = false;
   }
@@ -1918,7 +1928,7 @@ void updateMode() {
     d = dimLevel();
   }
   float level = (long)(millis() - wakeUntil) < 0 || demoMode ? 0 : d;  // a touch wakes it fully
-  bool mono = NIGHT_MONO && level >= 0.999f;
+  bool mono = cfg.mono && level >= 0.999f;
   static int shown = -1;
   int state = level <= 0 ? 0 : level >= 0.999f ? 2 : 1;
   if (state != shown) {
@@ -1928,7 +1938,7 @@ void updateMode() {
   monoFrame = mono;
   dimNow = level;
   // fade along a curve that looks even to the eye: equal ratios, not equal steps
-  float lo = max(1, NIGHT_BRIGHTNESS), hi = max(1, DAY_BRIGHTNESS);
+  float lo = max(1, (int)cfg.nightBright), hi = max(1, (int)cfg.dayBright);
   wantBrightness = constrain((int)lroundf(hi * powf(lo / hi, level)), 0, 255);
 }
 
@@ -1976,6 +1986,25 @@ void pollSerial() {
         USBSerial.printf("preview code %d\n", previewCode);
       } else if (line == "N" || line == "D" || line == "E" || line == "A") {
         previewDay = line == "A" ? -1 : line == "E" ? 2 : line == "D";
+      } else if (line.length() > 1 && line[0] == 'J') {  // J<network><tab><password>: keep, and restart to join
+        int tab = line.indexOf('\t');
+        String ssid = tab < 0 ? line.substring(1) : line.substring(1, tab), pass = tab < 0 ? "" : line.substring(tab + 1);
+        strlcpy(cfg.ssid, ssid.c_str(), sizeof cfg.ssid);
+        strlcpy(cfg.pass, pass.c_str(), sizeof cfg.pass);
+        store.putBytes("cfg", &cfg, sizeof cfg);
+        USBSerial.printf("wifi saved: %s (restarting)\n", cfg.ssid);  // never the password
+        USBSerial.flush();
+        delay(200);
+        ESP.restart();
+      } else if (line == "Z") {  // demo mode (and the settings page) without a touch at power-up
+        demoMode = true;
+        USBSerial.println("demo mode");
+      } else if (line == "X") {  // forget everything: a new board
+        store.remove("cfg");
+        USBSerial.println("settings cleared (restarting)");
+        USBSerial.flush();
+        delay(200);
+        ESP.restart();
       } else if (line == "B") {
         audio::chimeReq++;
         USBSerial.println("chime");
@@ -1997,7 +2026,7 @@ void pollSerial() {
         sendScreenshot();
       }
       line = "";
-    } else if (line.length() < 32) {
+    } else if (line.length() < 110) {
       line += c;
     }
   }
@@ -2011,7 +2040,9 @@ bool i2cPresent(uint8_t addr) {
 void setup() {
   USBSerial.begin(115200);
   USBSerial.setTxTimeoutMs(0);  // never wait on USB output: with the port closed each print would stall the drawing
-  setenv("TZ", TIME_ZONE, 1);
+  loadSettings();
+  demoMode = !cfg.ssid[0];  // nothing to connect to yet: demo mode, with the settings page
+  setenv("TZ", cfg.tz, 1);
   tzset();
 
   bool rtcOk = rtc.begin(Wire, IIC_SDA, IIC_SCL);  // also starts Wire on the board's I2C pins
@@ -2026,7 +2057,7 @@ void setup() {
     display = new Arduino_SH8601(bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT);
   if (!display->begin(QSPI_HZ)) USBSerial.println("display init failed");
   display->fillScreen(0);
-  display->setBrightness(DAY_BRIGHTNESS);
+  display->setBrightness(cfg.dayBright);
   panelColOffset = v2 ? 16 : 0;
   if (!panelBegin()) USBSerial.println("panel sender init failed");
 
@@ -2042,13 +2073,7 @@ void setup() {
   if (!fb || !fbOut || !sky || !fgC || !fgA || !base || !skyTo) USBSerial.println("out of PSRAM for frame buffers");
   USBSerial.printf("weather32: board %s, RTC %s\n", v2 ? "V2 (CO5300)" : "original (SH8601)", rtcOk ? "ok" : "MISSING");
 
-  prefs.begin("weather32");
-  soundOn = SOUND && prefs.getBool("sound", true);
-  volLevel = constrain((int)prefs.getUChar("vol", DEFAULT_VOLUME - 1), 0, 2);
-  if (SOUND) {
-    static const int LEVELS[3] = VOLUME_LEVELS;
-    USBSerial.printf("audio: %s\n", audio::begin(LEVELS[volLevel]) ? "ok" : "codec not found");
-  }
+  USBSerial.printf("audio: %s\n", audio::begin(VOLUME_LEVELS[cfg.volume]) ? "ok" : "codec not found");
 
   bufferFree = xSemaphoreCreateBinary();
   frameReady = xSemaphoreCreateBinary();
@@ -2056,7 +2081,7 @@ void setup() {
   xTaskCreatePinnedToCore(flushTask, "flush", 4096, nullptr, 3, nullptr, 0);
 
   sntp_set_time_sync_notification_cb(onNtpSync);
-  configTzTime(TIME_ZONE, "pool.ntp.org", "time.google.com");  // re-syncs hourly
+  configTzTime(cfg.tz, "pool.ntp.org", "time.google.com");  // re-syncs hourly
 
   weatherLock = xSemaphoreCreateMutex();
   // core 1, sharing time with the drawing loop: core 0 is kept busy sending frames
@@ -2079,10 +2104,10 @@ void loop() {
       demoMode = ignoreTouch = true;
       USBSerial.println("demo mode");
     }
-    if (demoMode || millis() > DEMO_WINDOW_MS) demoChecked = true;
+    if (demoMode || millis() > DEMO_WINDOW_MS) demoChecked = true;  // (already on with no Wi-Fi saved)
   }
   pollTouch();
-  saveSound();
+  saveIfDue();
   updateMode();
   if (demoMode) {  // next condition every few seconds
     static uint32_t stepAt = 0;
