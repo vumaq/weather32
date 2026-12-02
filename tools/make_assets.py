@@ -23,7 +23,8 @@ SVG_URL = "https://raw.githubusercontent.com/basmilius/weather-icons/v2.0.0/desi
 
 ICON_SIZE = 150  # rendered box; icons have their own padding inside it
 SMALL_SIZE = 66  # small icons in the bottom panels
-BIG_SCALE = {"clear-day": 0.84}  # big icons drawn smaller in their box: the sun fills it edge to edge
+BIG_SCALE = {"clear-day": 0.84}
+WIND_SIZE = 40  # the wind icon on the forecast line (tinted like the text, so only its shape is kept)  # big icons drawn smaller in their box: the sun fills it edge to edge
 ICONS = [
     "clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night", "overcast",
     "fog-day", "fog-night", "drizzle", "sleet", "rain", "snow",
@@ -103,6 +104,20 @@ def make_icons():
     enum = ", ".join("ICON_" + n.replace("-", "_").upper() for n in ICONS)
     parts.append(f"enum IconId {{ {enum} }};\n")
     parts.append("static const IconImg ICON_IMGS[] = {\n" + "\n".join(table) + "\n};\n")
+    # the wind icon: rendered small and cropped to its shape; drawn tinted, so only alpha matters
+    svg = os.path.join(CACHE, "wind.svg")
+    if not os.path.exists(svg):
+        urllib.request.urlretrieve(SVG_URL.format("wind"), svg)
+    with tempfile.NamedTemporaryFile(suffix=".png") as png:
+        subprocess.run(["rsvg-convert", "-w", str(WIND_SIZE), "-h", str(WIND_SIZE), svg, "-o", png.name], check=True)
+        im = Image.open(png.name).convert("RGBA")
+    bbox = im.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    im = im.crop(bbox)
+    w, h = im.size
+    alpha = [a for r, g, b, a in im.getdata()]
+    parts.append(c_array("icon_wind_a", "uint8_t", pack4(alpha)))
+    parts.append(f"static const IconImg WIND_IMG = {{{w}, {h}, 0, 0, nullptr, icon_wind_a}};  // tinted\n")
+    total += (w * h + 1) // 2
     parts.append(f"static const int SMALL_BOX = {SMALL_SIZE};\n")
     parts.append("static const IconImg SMALL_IMGS[] = {\n" + "\n".join(small) + "\n};\n")
     with open(os.path.join(OUT, "icons.h"), "w") as f:

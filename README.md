@@ -10,7 +10,7 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
 <tr><td align="center"><img src="docs/screenshots/night-heavy-rain.png" width="220" alt="Heavy rain · night"><br><sub>Heavy rain · night</sub></td><td align="center"><img src="docs/screenshots/night-heavy-snow.png" width="220" alt="Heavy snow · night"><br><sub>Heavy snow · night</sub></td><td align="center"><img src="docs/screenshots/night-thunderstorm.png" width="220" alt="Thunderstorm · night"><br><sub>Thunderstorm · night</sub></td><td align="center"><img src="docs/screenshots/dusk-snow.png" width="220" alt="Snow · dusk"><br><sub>Snow · dusk</sub></td></tr>
 </table>
 
-- **Now:** current temperature, conditions, the next notable change and the wind ("Clear skies from 1am. ↘ 23 km/h", the arrow pointing the way the wind blows)
+- **Now:** current temperature, conditions, the next notable change and the wind ("Clear skies from 1am." then a wind icon, "23 km/h" and an arrow pointing the way the wind blows)
 - **Tonight's Low:** the lowest temperature between 10pm and 7am, with an icon for the night's weather
 - **Tomorrow's High:** the high for the day after that night ("Today's High" between midnight and 7am), with its icon
 - **Full-screen effects** over a sky that matches the weather: layered rain with splashes and drops,

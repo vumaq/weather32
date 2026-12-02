@@ -559,6 +559,16 @@ IconId iconFor(int c, bool day) {
 
 // ---- drawing: icons and anti-aliased text ------------------------------------------------
 // draw an icon with the left edge of the picture at `left`, centred vertically on cy
+// an icon's shape in one colour (its own colours ignored)
+void drawIconTint(const IconImg &ic, int left, int cy, uint16_t c, uint8_t alpha) {
+  int y0 = cy - ic.h / 2, i = 0;
+  for (int y = 0; y < ic.h; y++)
+    for (int x = 0; x < ic.w; x++, i++) {
+      uint8_t a4 = (ic.alpha4[i >> 1] >> ((i & 1) ? 0 : 4)) & 0x0F;
+      if (a4) blend(left + x, y0 + y, c, a4 * 17 * alpha / 255);
+    }
+}
+
 void drawIconAt(const IconImg &ic, int left, int cy) {
   int y0 = cy - ic.h / 2, i = 0;
   for (int y = 0; y < ic.h; y++)
@@ -1187,29 +1197,31 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   drawIconAt(ICON_IMGS[code >= 0 ? iconFor(code, day) : ICON_NOT_AVAILABLE], LEFT_X, ICON_Y);
   drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 7, 186, C_WHITE, RIGHT);  // +7: the degree ring lines up with the Wi-Fi bars
   drawTextS(fCond, describe(code), LEFT_X, 194, C_WHITE);
-  // the next change, then the wind: "Clear skies from 1am. ↘ 23 km/h", the arrow pointing the way it
-  // blows; the unit, then the wind, are left out if the line would be too wide
+  // the next change, then the wind: "Clear skies from 1am. [wind] 23 km/h ↘", the arrow pointing the way
+  // it blows; the unit, then the wind, are left out if the line would be too wide
   const uint16_t subC = rgb(222, 230, 245);
   char head[48];
   snprintf(head, sizeof head, "%s.", w.change);
   int hx = LEFT_X + drawTextS(fSub, head, LEFT_X, 221, subC);
   if (!isnan(w.wind)) {
-    const int room = RIGHT_X - hx, GAP = 7, AW = isnan(w.windDir) ? 0 : 16;  // arrow box
+    const int GAP = 7, AW = 16, cy = 221 - 8;  // arrow box; middle of the lowercase letters
     int sp = (int)lroundf(w.wind);
+    bool calm = sp < 1, arrow = !calm && !isnan(w.windDir);
     char full[24], bare[12];
-    if (sp < 1) snprintf(full, sizeof full, "Calm"), strlcpy(bare, full, sizeof bare);
+    if (calm) snprintf(full, sizeof full, "calm"), strlcpy(bare, full, sizeof bare);
     else snprintf(full, sizeof full, "%d %s", sp, WIND_LABEL), snprintf(bare, sizeof bare, "%d", sp);
-    bool calm = sp < 1, arrow = AW && !calm;
-    int lead = GAP + (arrow ? AW + GAP : 0);
-    const char *txt = lead + textWidth(fSub, full) <= room ? full : lead + textWidth(fSub, bare) <= room ? bare : nullptr;
+    int lead = GAP + WIND_IMG.w + 6, tail = arrow ? GAP + AW : 0, room = RIGHT_X - hx;
+    const char *txt = lead + textWidth(fSub, full) + tail <= room ? full
+                      : lead + textWidth(fSub, bare) + tail <= room ? bare : nullptr;
     if (txt) {
+      drawIconTint(WIND_IMG, hx + GAP + 1, cy + 2, 0, 110);  // soft shadow, like the text's
+      drawIconTint(WIND_IMG, hx + GAP, cy, subC, 255);
+      int ax = hx + lead + drawTextS(fSub, txt, hx + lead, 221, subC) + GAP;
       if (arrow) {
-        float cx = hx + GAP + AW / 2.0f, cy = 221 - 8;
         float to = (w.windDir + 180) * DEG_TO_RAD;  // forecasts give where it blows from
-        drawArrow(cx + 1, cy + 2, to, AW, 0, 110);   // soft shadow, like the text's
-        drawArrow(cx, cy, to, AW, subC, 255);
+        drawArrow(ax + AW / 2.0f + 1, cy + 2, to, AW, 0, 110);
+        drawArrow(ax + AW / 2.0f, cy, to, AW, subC, 255);
       }
-      drawTextS(fSub, txt, hx + lead, 221, subC);
     }
   }
 
