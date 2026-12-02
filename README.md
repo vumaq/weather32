@@ -18,7 +18,12 @@ https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-
   drizzle, snow with soft close-up flakes, lightning, drifting fog and shaded cumulus clouds, soft overlapping shafts of sunlight on clear days, twinkling stars and
   shooting stars. Clouds and fog drift with the wind (speed and east/west direction, taking the screen as facing north)
 - **Dusk:** a warm evening sky for the 90 minutes before sunset, matched to the weather; night sky after sunset
-- **While loading:** until the first forecast arrives only the time is shown, over a cycle of the weather effects
+- **While loading:** until the first forecast arrives it says what it's doing (joining Wi-Fi, getting the time, getting the
+  forecast, or what went wrong), over a cycle of the weather effects; the Wi-Fi bars fill in turn while connecting, or show
+  a red ✕ if the network isn't found or won't take the password
+- **Sound:** rain that matches how heavy it is, wind when it's windy, and thunder a moment after each lightning flash, all
+  made on the board (no sound files) through its speaker; silent overnight while the screen is dimmed, optional hourly
+  chime. Volume and the rest are in `config.h`
 - **Top bar:** weekday and time on the left, Wi-Fi bars on the right; landscape layout
 - [Meteocons](https://github.com/basmilius/weather-icons) icons and the [Inter](https://rsms.me/inter/) typeface, anti-aliased
 - **Brightness:** full by day; at night it fades down over 30 minutes to a dim black and white, and fades back up so it's
@@ -71,6 +76,8 @@ The defaults are Christchurch, NZ, Celsius and km/h, dimming from 11pm to 5am.
 | `N` / `D` / `E` / `A` | Preview night / day / evening (dusk) / automatic |
 | `L<n>` / `L` | Preview the loading screen message n (0 Wi-Fi, 1 network not found, 2 couldn't join, 3 time, 4 forecast, 5 forecast failed) / back to normal |
 | `M` | Toggle the overnight dim black-and-white mode |
+| `B` / `K` | Play the chime / a thunder rumble |
+| `V<0-100>` | Set the volume until the next restart |
 | `S` | Send a screenshot (`tools/screenshot.py out.png`) |
 
 The frame rate and where the time goes are printed every 10 seconds (`fps: ...`).

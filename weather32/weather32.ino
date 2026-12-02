@@ -33,6 +33,7 @@
 #include "Arduino_GFX_Library.h"
 #include "SensorPCF85063.hpp"
 #include "pin_config.h"
+#include "audio.h"
 #include "types.h"
 #include "config.h"   // location, time zone, units, brightness
 #include "secrets.h"  // WIFI_SSID, WIFI_PASS (not in git, see secrets.example.h)
@@ -533,6 +534,7 @@ bool fetchWeather(Weather &w) {
 // what the network side is doing, shown on the loading screen
 enum NetState { NS_WIFI, NS_NO_SSID, NS_JOIN_FAILED, NS_TIME, NS_FETCH, NS_FETCH_FAILED };
 volatile int netState = NS_WIFI;
+float dimNow = 0;  // 0 day .. 1 fully dimmed for the night (set by updateMode)
 const int WIFI_X = -1, WIFI_SEEK = 100;  // drawWifiBars: refused/missing, connecting
 int previewLoad = -1;  // serial "L<n>": show the loading screen with message n (-1 off)
 
@@ -1178,6 +1180,7 @@ void drawEffect() {
     if (ms > nextFlash) {
       flash = 1;
       nextFlash = ms + 4000 + esp_random() % 11000;
+      audio::thunderReq++;  // heard a moment later
     }
     if (flash > 0.02f) {
       uint32_t a = 150 * flash;
@@ -1531,6 +1534,19 @@ void drawScreen() {
   }
   setEffect(kind, intensity(code), day);
 
+  // sound to match: rain by how heavy, wind when it's windy; silent on the loading screen and at night
+  {
+    int in = intensity(code);
+    float rainLv = kind == K_DRIZZLE ? 0.3f + 0.1f * in : kind == K_RAIN ? 0.45f + 0.18f * in : kind == K_STORM ? 1.0f : 0;
+    float kmh = isnan(w.wind) ? 0 : w.wind / WIND_PER_KMH;
+    audio::wantRain = rainLv;
+    audio::wantWind = constrain((kmh - 15) / 40, 0.0f, 1.0f);
+    audio::quiet = loading || (!SOUND_WHEN_DIM && dimNow > 0);
+    static int chimedHour = -1;
+    if (HOURLY_CHIME && timeValid() && lt.tm_min == 0 && lt.tm_hour != chimedHour && !audio::quiet) audio::chimeReq++;
+    if (timeValid() && lt.tm_min == 0) chimedHour = lt.tm_hour;
+  }
+
   // foreground: rebuilt only when something on it changes
   // Wi-Fi: signal bars; while connecting they fill in turn; an X if the network is missing or refused
   int ns = previewLoad >= 0 ? previewLoad : netState;
@@ -1692,6 +1708,7 @@ void updateMode() {
     USBSerial.printf("mode: %s\n", state == 0 ? "day" : state == 1 ? "fading" : "night (dim)");
   }
   monoFrame = mono;
+  dimNow = level;
   // fade along a curve that looks even to the eye: equal ratios, not equal steps
   float lo = max(1, NIGHT_BRIGHTNESS), hi = max(1, DAY_BRIGHTNESS);
   wantBrightness = constrain((int)lroundf(hi * powf(lo / hi, level)), 0, 255);
@@ -1741,6 +1758,15 @@ void pollSerial() {
         USBSerial.printf("preview code %d\n", previewCode);
       } else if (line == "N" || line == "D" || line == "E" || line == "A") {
         previewDay = line == "A" ? -1 : line == "E" ? 2 : line == "D";
+      } else if (line == "B") {
+        audio::chimeReq++;
+        USBSerial.println("chime");
+      } else if (line == "K") {
+        audio::thunderReq++;
+        USBSerial.println("thunder");
+      } else if (line.length() > 1 && line[0] == 'V') {
+        if (audio::ok) audio::setVolume(line.substring(1).toInt());
+        USBSerial.printf("volume %d\n", (int)line.substring(1).toInt());
       } else if (line.length() && line[0] == 'L') {
         previewLoad = line.length() > 1 ? line.substring(1).toInt() : -1;
         USBSerial.printf("loading preview %d\n", previewLoad);
@@ -1797,6 +1823,8 @@ void setup() {
   fbA = fb;
   if (!fb || !fbOut || !sky || !fgC || !fgA || !base || !skyFrom || !skyTo) USBSerial.println("out of PSRAM for frame buffers");
   USBSerial.printf("weather32: board %s, RTC %s\n", v2 ? "V2 (CO5300)" : "original (SH8601)", rtcOk ? "ok" : "MISSING");
+
+  if (SOUND) USBSerial.printf("audio: %s\n", audio::begin(SOUND_VOLUME) ? "ok" : "codec not found");
 
   bufferFree = xSemaphoreCreateBinary();
   frameReady = xSemaphoreCreateBinary();

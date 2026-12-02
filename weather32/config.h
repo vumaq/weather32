@@ -24,3 +24,10 @@
 #define DIM_END_HOUR 5       // 5am: fully bright again
 #define DIM_FADE_MINUTES 30  // how long dimming and brightening take
 #define NIGHT_MONO 1         // 1: black and white when fully dim; 0: keep colour
+
+// ---- sound --------------------------------------------------------------------------------
+// Rain, wind and thunder that match the weather, made on the board (no sound files).
+#define SOUND 1                 // 0: silent
+#define SOUND_VOLUME 70         // 0-100
+#define SOUND_WHEN_DIM 0        // 0: silent while the screen is dimmed for the night; 1: keep playing
+#define HOURLY_CHIME 0          // 1: two soft bell notes on the hour (not while dimmed, unless SOUND_WHEN_DIM)
