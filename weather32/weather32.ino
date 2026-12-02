@@ -1557,7 +1557,19 @@ void drawScreen() {
 
   // clear: full strength; partly cloudy: faint, behind the drifting clouds
   bool rays = (kind == K_CLEAR || kind == K_PARTLY) && day && !loading;
-  if (rays || kind == K_FOG) layersIntoBase(millis(), dusk, rays ? (kind == K_CLEAR ? 256 : 100) : 0, kind == K_FOG);
+  // the shafts' strength eases to its new value over the sky's fade, so they fade in and out with it
+  static float rayS = 0;
+  float rayTarget = rays ? (kind == K_CLEAR ? 256 : 100) : 0;
+  static uint32_t lastMs = millis();
+  uint32_t nowMs = millis();
+  float step = 256.0f * (nowMs - lastMs) / SKY_FADE_MS;
+  lastMs = nowMs;
+  rayS = rayS < rayTarget ? min(rayTarget, rayS + step) : max(rayTarget, rayS - step);
+  if (rayS > 0.5f || kind == K_FOG) {
+    // normally a quarter of the columns a frame; while the sky fades base is rebuilt whole every
+    // frame, so redo every quarter or the others would lose their shafts for a frame (stripes)
+    for (int q = 0; q < (newBase ? 4 : 1); q++) layersIntoBase(nowMs, dusk, (int)rayS, kind == K_FOG);
+  }
   // start from base, restoring only what effects drew on last time this buffer was used
   uint32_t t0 = micros();
   int bi = fb == fbA ? 0 : 1;
