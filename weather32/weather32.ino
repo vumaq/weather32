@@ -1270,34 +1270,54 @@ void previewSample(Weather &w, struct tm &lt, int code, int phase) {
   }
 }
 
-// clear days: shafts of light from above that sway, split and merge like caustic rays under water.
-// They're drawn into `base` (sky + rays, then the icons and text on top), a quarter of the columns
+// clear days: shafts of light coming down from the top right and slanting down to the left, crisp-edged,
+// overlapping (their light adds up), slowly drifting and brightening, gone by halfway down the screen.
+// They're drawn into `base` (sky + shafts, then the icons and text on top), a quarter of the columns
 // each frame, so they cost little and stay behind everything else.
-static const int RAY_H = 236;              // shafts fade out just above the bottom band
-static const int RAY_SPAN = W + RAY_H / 2 + 2;  // the slant moves 1 px across for every 2 down
+static const int RAY_H = H / 2;                       // faded to nothing by here
+static const float RAY_SLOPE = 0.62f;                 // px to the left per px down
+static const int RAY_SPAN = (W + (int)(RAY_SLOPE * RAY_H) + 2) * 4;  // a quarter-pixel profile along the top
 void raysIntoBase(uint32_t ms, bool dusk) {
+  // each shaft: where it meets the top edge, width, strength, and how it drifts
+  struct Shaft { float x, w, a, sp, ph; };
+  static const Shaft SH[] = {  // wide, faint and overlapping: their light adds up where they cross
+      {160, 95, 30, 0.21f, 0.0f}, {235, 80, 26, 0.27f, 1.7f}, {290, 115, 24, 0.17f, 3.1f}, {350, 75, 30, 0.23f, 4.4f},
+      {410, 125, 24, 0.19f, 2.2f}, {480, 90, 28, 0.25f, 5.3f}, {545, 105, 26, 0.29f, 0.9f},
+  };
   static uint8_t prof[RAY_SPAN], depth[RAY_H];
+  static int16_t off[RAY_H];
   static int part = 0;
   float t = ms / 1000.0f;
-  for (int u = 0; u < RAY_SPAN; u++) {
-    float v = 0.5f + (sinf(u * 0.035f + t * 0.45f) + 0.8f * sinf(u * 0.061f - t * 0.7f + 1.3f) +
-                      0.6f * sinf(u * 0.097f + t * 1.1f + 2.7f)) / 4.8f;  // 0..1
-    prof[u] = (uint8_t)(255 * v * v * v);                                 // many soft shafts, a few bright
+  static uint16_t acc[RAY_SPAN];
+  memset(acc, 0, sizeof acc);
+  const int NSH = sizeof SH / sizeof SH[0];
+  for (int i = 0; i < NSH; i++) {
+    const Shaft &k = SH[i];
+    float c = (k.x + 30 * sinf(t * k.sp * 0.6f + k.ph)) * 4;               // drifts slowly back and forth
+    float hw = k.w * (0.85f + 0.15f * sinf(t * k.sp * 1.7f + k.ph * 2)) * 2;  // half width
+    // each fades out and back in over 40 s, their turns spread evenly so five or six are always showing
+    float fade = constrain(0.75f + 0.6f * sinf(t * (2 * PI / 40) + i * (2 * PI * 4 / NSH)), 0.0f, 1.0f);
+    float a = k.a * fade * fade * (3 - 2 * fade);
+    int u0 = max(0, (int)(c - hw - 4)), u1 = min(RAY_SPAN - 1, (int)(c + hw + 4));
+    for (int u = u0; u <= u1; u++) {
+      float cov = constrain((hw - fabsf(u - c)) / 4 + 0.5f, 0.0f, 1.0f);  // crisp: a one-pixel edge
+      acc[u] += (uint16_t)(cov * a);
+    }
   }
-  for (int y = 0; y < RAY_H; y++) {  // brightest near the top, fading with depth, shimmering
-    float f = min(1.0f, (y + 6) / 30.0f) * powf(1 - (float)y / RAY_H, 1.4f);
-    f *= 0.78f + 0.22f * sinf(y * 0.07f - t * 2.4f);
-    depth[y] = (uint8_t)(f * 255);
+  for (int u = 0; u < RAY_SPAN; u++) prof[u] = min<uint16_t>(acc[u], 255);
+  for (int y = 0; y < RAY_H; y++) {
+    float f = 1 - (float)y / RAY_H;
+    depth[y] = (uint8_t)(powf(f, 1.3f) * 255);                             // fades smoothly to nothing
+    off[y] = (int16_t)lroundf(RAY_SLOPE * y * 4);
   }
-  const uint16_t rc = dusk ? rgb(255, 200, 150) : rgb(236, 248, 255);
-  const uint32_t peak = dusk ? 205 : 195;
+  const uint16_t rc = dusk ? rgb(255, 204, 150) : rgb(240, 250, 255);
+  const uint32_t gain = dusk ? 256 : 360;  // a little stronger against the bright day sky
   for (int x = part * W / 4; x < (part + 1) * W / 4; x++) {  // one contiguous quarter: only its tiles get copied
     uint16_t *b = px(base, x, 0), *sk = px(sky, x, 0), *fc = px(fgC, x, 0);
     const uint8_t *fa = fgA + (b - base);
-    int u0 = x + RAY_H / 2;
     for (int y = 0; y < RAY_H; y++) {
       uint16_t c = sk[y];
-      uint32_t a = (prof[u0 - (y >> 1)] * depth[y] * peak) >> 16;  // further left the higher up: the slant
+      uint32_t a = min<uint32_t>((prof[x * 4 + off[y]] * depth[y] * gain) >> 16, 255);  // from the shafts' point on the top edge
       if (a) c = mix(c, rc, a);
       uint8_t A = fa[y];
       b[y] = !A ? c : A == 255 ? fc[y] : mix(c, fc[y], A);
