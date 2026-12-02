@@ -34,12 +34,13 @@ const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
 <title>weather32 settings</title>
 <style>
 :root{--bg:#0e1726;--card:#17233a;--line:#26354f;--text:#e8eef8;--dim:#9fb0c8;--acc:#5fa8ff;--ok:#5fd38d;--bad:#ff7a6e}
-*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
 main{max-width:560px;margin:0 auto;padding:16px 14px 96px}h1{font-size:22px;margin:6px 0 2px}p.sub{margin:0 0 14px;color:var(--dim)}
 section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
 h2{font-size:15px;letter-spacing:.04em;text-transform:uppercase;color:var(--dim);margin:0 0 10px}
 label{display:block;margin:10px 0 4px;color:var(--dim);font-size:14px}
 input,select,button{font:inherit;color:inherit}input[type=text],input[type=password],input[type=number],select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0f1a2d}
+select{appearance:none;-webkit-appearance:none;padding-right:40px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%239fb0c8' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
 .row{display:flex;gap:10px}.row>*{flex:1}.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{flex:1;padding:9px 0;border:0;background:#0f1a2d;color:var(--dim)}.seg button.on{background:var(--acc);color:#04111f;font-weight:600}
 .btn{padding:10px 14px;border-radius:10px;border:0;background:var(--acc);color:#04111f;font-weight:600}.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
