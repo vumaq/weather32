@@ -28,6 +28,7 @@
 // ---- sound --------------------------------------------------------------------------------
 // Rain, wind and thunder that match the weather, made on the board (no sound files).
 #define SOUND 1                 // 0: silent
-#define SOUND_VOLUME 70         // 0-100
+#define VOLUME_LEVELS {35, 60, 85}  // the three volumes a tap cycles through (0-100); hold to turn sound off
+#define DEFAULT_VOLUME 2        // 1-3: until it's first changed on the screen
 #define SOUND_WHEN_DIM 0        // 0: silent while the screen is dimmed for the night; 1: keep playing
 #define HOURLY_CHIME 0          // 1: two soft bell notes on the hour (not while dimmed, unless SOUND_WHEN_DIM)

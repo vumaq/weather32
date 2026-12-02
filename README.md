@@ -21,14 +21,18 @@ https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-
 - **While loading:** until the first forecast arrives it says what it's doing (joining Wi-Fi, getting the time, getting the
   forecast, or what went wrong), over a cycle of the weather effects; the Wi-Fi bars fill in turn while connecting, or show
   a red ✕ if the network isn't found or won't take the password
-- **Sound:** rain that matches how heavy it is, wind when it's windy, and thunder a moment after each lightning flash, all
-  made on the board (no sound files) through its speaker; silent overnight while the screen is dimmed, optional hourly
-  chime. Volume and the rest are in `config.h`
-- **Top bar:** weekday and time on the left, Wi-Fi bars on the right; landscape layout
+- **Sound** through the board's speaker: recorded rain, blended from light to heavy to match the forecast, and recorded
+  thunder in storms (a different strike each time, with the screen flashing on its clap); a gusting wind when it's windy,
+  and an optional hourly chime. Silent overnight while the screen is dimmed. Settings are in `config.h`
+- **Top bar:** weekday and time on the left, the volume and Wi-Fi bars on the right; landscape layout
 - [Meteocons](https://github.com/basmilius/weather-icons) icons and the [Inter](https://rsms.me/inter/) typeface, anti-aliased
 - **Brightness:** full by day; at night it fades down over 30 minutes to a dim black and white, and fades back up so it's
   fully bright again by morning. By default the night is 11pm–5am; it can follow sunset and sunrise instead, or never dim
-  (see `weather32/config.h`). Hold a finger on the screen for about a second to wake it fully for 2 minutes.
+  (see `weather32/config.h`). Touch the screen while it's dimmed to wake it fully for 2 minutes.
+- **Touch:** tap to step through three volumes; hold for a second to turn the sound off or on. The speaker in the top bar
+  shows which (an ✕ when off). Kept over a restart
+- **Demo mode:** power it up with a finger on the screen and it steps through the weather and times of day, 8 seconds
+  each, with DEMO MODE in the top bar. Power it up normally to leave
 - Smooth animation: double-buffered, drawing on one core while the other streams frames to the panel over DMA
   (about 50 fps with rain); only the parts the effects touched are redrawn each frame
 
@@ -90,3 +94,7 @@ and keep a reader on the port while you send them.
 Weather icons: [Meteocons](https://github.com/basmilius/weather-icons) v2.0.0 by Bas Milius, MIT License
 (`assets/LICENSE-meteocons.txt`). Typeface: [Inter](https://rsms.me/inter/) by Rasmus Andersson, SIL Open Font
 License 1.1 (`assets/LICENSE-inter.txt`). Pin definitions from Waveshare's examples.
+
+Sounds (public domain, CC0; cut and compressed by `tools/make_sounds.py`): "rain long thunder" by WuxiaScrub and
+"rain loopable" by Ylmir, both on [OpenGameArt](https://opengameart.org/content/rain-loopable), and "Rain and Thunder"
+by [CluckFox](https://cluckfox.itch.io/rain-and-thunder).

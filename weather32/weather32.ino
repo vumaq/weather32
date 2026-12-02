@@ -34,6 +34,7 @@
 #include "SensorPCF85063.hpp"
 #include "pin_config.h"
 #include "audio.h"
+#include <Preferences.h>
 #include "types.h"
 #include "config.h"   // location, time zone, units, brightness
 #include "secrets.h"  // WIFI_SSID, WIFI_PASS (not in git, see secrets.example.h)
@@ -312,6 +313,13 @@ volatile bool wifiUp = false;
 volatile int wifiRssi = 0;
 int previewCode = -2;  // -2 = off
 int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
+// demo mode: started by a finger on the screen at power-up; cycles through the weather and times of day
+bool demoMode = false, ignoreTouch = false;
+const uint32_t DEMO_STEP_MS = 8000;
+const int8_t DEMO[][2] = {  // weather code, time of day (0 night, 1 day, 2 dusk)
+    {0, 1},  {0, 2},  {0, 0},  {2, 1},  {2, 0},  {3, 1},  {45, 1}, {45, 0},
+    {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1},
+};
 
 // The night we care about: the one we're in (midnight-7am) or the coming one (10pm-7am).
 void overnightWindow(time_t now, time_t &start, time_t &end, int &endYear, int &endYday) {
@@ -535,6 +543,10 @@ bool fetchWeather(Weather &w) {
 enum NetState { NS_WIFI, NS_NO_SSID, NS_JOIN_FAILED, NS_TIME, NS_FETCH, NS_FETCH_FAILED };
 volatile int netState = NS_WIFI;
 float dimNow = 0;  // 0 day .. 1 fully dimmed for the night (set by updateMode)
+// sound: on or off, and one of three volumes; tap and hold change them, and they're kept over a restart
+Preferences prefs;
+bool soundOn = true;
+int volLevel = 1;
 const int WIFI_X = -1, WIFI_SEEK = 100;  // drawWifiBars: refused/missing, connecting
 int previewLoad = -1;  // serial "L<n>": show the loading screen with message n (-1 off)
 
@@ -1178,9 +1190,21 @@ void drawEffect() {
   // lightning: a bright flash that fades, with a flicker
   if (fxKind == K_STORM) {
     if (ms > nextFlash) {
-      flash = 1;
+      // how close: a near strike flashes brighter and its thunder is louder. With sound, the thunder
+      // starts now and the flash comes at its clap (below); without, it flashes now
+      float near = (esp_random() % 1000) / 1000.0f;
       nextFlash = ms + 4000 + esp_random() % 11000;
-      audio::thunderReq++;  // heard a moment later
+      if (audio::ok && !audio::quiet) {
+        audio::thunderNear = near;
+        audio::thunderReq++;
+      } else {
+        flash = 0.55f + 0.45f * near;
+      }
+    }
+    static int flashSeen = 0;
+    if (audio::flashReq != flashSeen && (long)(millis() - audio::flashAt) >= 0) {
+      flashSeen = audio::flashReq;
+      flash = 0.55f + 0.45f * audio::flashNear;
     }
     if (flash > 0.02f) {
       uint32_t a = 150 * flash;
@@ -1188,7 +1212,7 @@ void drawEffect() {
       for (size_t i = 0; i < (size_t)W * H; i++) fb[i] = mix(fb[i], fc, a);
       fullDirty[dirty == dirtyMap[0] ? 0 : 1] = true;
       flash *= powf(0.78f, k);
-      if (flash < 0.3f && flash > 0.25f && (esp_random() & 1)) flash = 0.8f;  // second strike
+      if (flash < 0.3f && flash > 0.25f && (esp_random() & 1)) flash = 0.7f;  // a flicker
     }
   }
 }
@@ -1204,6 +1228,38 @@ void lineAA(float x0, float y0, float x1, float y1, float r, uint16_t c, uint8_t
       float cov = constrain(r + 0.5f - sqrtf(dx * dx + dy * dy), 0.0f, 1.0f);
       if (cov > 0) blend(x, y, c, (uint32_t)(cov * alpha));
     }
+}
+
+// a speaker with 1-3 sound waves for the volume, or an X when it's off
+void drawSpeaker(int right, int baseline, bool on, int level) {
+  int x0 = right - 22, cy = baseline - 9;
+  // box and cone
+  for (int y = cy - 3; y <= cy + 3; y++)
+    for (int x = x0; x < x0 + 4; x++) blend(x, y, C_WHITE, 255);
+  for (int x = x0 + 4; x < x0 + 10; x++) {
+    float h = 3 + (x - (x0 + 4)) * 1.1f;
+    for (int y = (int)(cy - h); y <= (int)(cy + h); y++) {
+      float e = min(h + 0.5f - fabsf(y - cy), 1.0f);
+      if (e > 0) blend(x, y, C_WHITE, (uint32_t)(e * 255));
+    }
+  }
+  if (!on) {
+    float cx = x0 + 17, r = 3.5f;
+    lineAA(cx - r, cy - r, cx + r, cy + r, 1.1f, C_WHITE, 255);
+    lineAA(cx - r, cy + r, cx + r, cy - r, 1.1f, C_WHITE, 255);
+    return;
+  }
+  // waves: arcs to the right of the cone, lit up to the level, like the Wi-Fi bars
+  for (int w = 0; w < 3; w++) {
+    float R = 5 + w * 4.2f, ax = x0 + 8;
+    for (int y = (int)(cy - R - 1); y <= (int)(cy + R + 1); y++)
+      for (int x = (int)ax; x <= (int)(ax + R + 1); x++) {
+        float dx = x + 0.5f - ax, dy = y + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
+        if (dx <= 0 || fabsf(dy) > dx * 1.1f) continue;  // a 95 degree wedge
+        float cov = constrain(1.3f - fabsf(d - R), 0.0f, 1.0f);
+        if (cov > 0) blend(x, y, C_WHITE, (uint32_t)(cov * (w <= level ? 255 : 70)));
+      }
+  }
 }
 
 // four signal bars: 0-4 lit; WIFI_SEEK + n: connecting, n lit; WIFI_X: dim with an X
@@ -1237,7 +1293,9 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   fgMode = true;
   // top bar: weekday + time left, Wi-Fi bars right
   char buf[40];
-  if (timeValid()) {
+  if (demoMode) {
+    drawTextS(fTop, "DEMO MODE", LEFT_X, 50, C_WHITE);
+  } else if (timeValid()) {
     char wd[4];
     strftime(wd, sizeof wd, "%a", &lt);
     int h12 = lt.tm_hour % 12;
@@ -1246,6 +1304,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   } else {
   }
   drawWifiBars(RIGHT_X, 49, bars);
+  if (SOUND && audio::ok) drawSpeaker(RIGHT_X - 36, 49, soundOn, volLevel);
 
   // left: icon with the conditions and the next change under it; right: the temperature
   // until the first forecast arrives only the top bar is shown, over the cycling effects
@@ -1537,11 +1596,11 @@ void drawScreen() {
   // sound to match: rain by how heavy, wind when it's windy; silent on the loading screen and at night
   {
     int in = intensity(code);
-    float rainLv = kind == K_DRIZZLE ? 0.3f + 0.1f * in : kind == K_RAIN ? 0.45f + 0.18f * in : kind == K_STORM ? 1.0f : 0;
+    float rainLv = kind == K_DRIZZLE ? 0.12f + 0.08f * in : kind == K_RAIN ? 0.35f + 0.17f * in : kind == K_STORM ? 0.9f : 0;
     float kmh = isnan(w.wind) ? 0 : w.wind / WIND_PER_KMH;
     audio::wantRain = rainLv;
     audio::wantWind = constrain((kmh - 15) / 40, 0.0f, 1.0f);
-    audio::quiet = loading || (!SOUND_WHEN_DIM && dimNow > 0);
+    audio::quiet = !soundOn || loading || (!SOUND_WHEN_DIM && dimNow > 0);
     static int chimedHour = -1;
     if (HOURLY_CHIME && timeValid() && lt.tm_min == 0 && lt.tm_hour != chimedHour && !audio::quiet) audio::chimeReq++;
     if (timeValid() && lt.tm_min == 0) chimedHour = lt.tm_hour;
@@ -1556,6 +1615,7 @@ void drawScreen() {
                                                         : WIFI_SEEK + (millis() / 350) % 5;
   uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
                  (uint32_t)code * 131 + day * 3 + wifiUp + (previewCode != -2) * 7919 +
+                 (soundOn * 3 + volLevel + 1) * 15485863 +
                  (w.ok ? 0 : (previewLoad >= 0 ? previewLoad : netState) * 104729 + (millis() / 500) % 4 * 1299709);  // loading text and its dots
   static uint32_t fgKey = 0xFFFFFFFF;
   if (key != fgKey) {
@@ -1677,18 +1737,44 @@ bool touched() {  // FT3168 and CST820 both report the number of touch points in
   return (Wire.read() & 0x0F) > 0;
 }
 
+void setSound(bool on, int level) {
+  soundOn = on && SOUND;
+  volLevel = constrain(level, 0, 2);
+  static const int LEVELS[3] = VOLUME_LEVELS;
+  if (audio::ok) audio::setVolume(LEVELS[volLevel]);
+  if (soundOn) audio::blipReq++;  // at the new volume
+  prefs.putBool("sound", soundOn);
+  prefs.putUChar("vol", volLevel);
+  USBSerial.printf("sound: %s, volume %d\n", soundOn ? "on" : "off", volLevel + 1);
+}
+
 void pollTouch() {
   static uint32_t lastPoll = 0, downSince = 0;
   if (millis() - lastPoll < 30) return;
   lastPoll = millis();
+  if (ignoreTouch) {  // the finger that started demo mode: wait for it to lift
+    if (!touched()) ignoreTouch = false;
+    return;
+  }
+  static bool held = false, waking = false;
   if (touched()) {
-    if (!downSince) downSince = millis();
-    if (millis() - downSince >= HOLD_MS && (long)(millis() - wakeUntil) > 0) {
-      wakeUntil = millis() + WAKE_MS;
-      USBSerial.println("touch: long press, awake");
+    if (!downSince) {
+      downSince = millis();
+      // dimmed for the night: a touch only wakes it (so the sound isn't changed in the dark)
+      waking = dimNow > 0 && (long)(millis() - wakeUntil) > 0;
+      if (waking) {
+        wakeUntil = millis() + WAKE_MS;
+        USBSerial.println("touch: awake");
+      }
+    }
+    if (!held && !waking && millis() - downSince >= HOLD_MS) {  // hold: sound off / on
+      held = true;
+      setSound(!soundOn, volLevel);
     }
   } else {
+    if (downSince && !held && !waking) setSound(true, soundOn ? (volLevel + 1) % 3 : volLevel);  // tap: next volume
     downSince = 0;
+    held = false;
   }
 }
 
@@ -1699,7 +1785,7 @@ void updateMode() {
     at = millis() | 1;
     d = dimLevel();
   }
-  float level = (long)(millis() - wakeUntil) < 0 ? 0 : d;  // a long press wakes it fully
+  float level = (long)(millis() - wakeUntil) < 0 || demoMode ? 0 : d;  // a touch wakes it fully
   bool mono = NIGHT_MONO && level >= 0.999f;
   static int shown = -1;
   int state = level <= 0 ? 0 : level >= 0.999f ? 2 : 1;
@@ -1762,6 +1848,7 @@ void pollSerial() {
         audio::chimeReq++;
         USBSerial.println("chime");
       } else if (line == "K") {
+        audio::thunderNear = 1;
         audio::thunderReq++;
         USBSerial.println("thunder");
       } else if (line.length() > 1 && line[0] == 'V') {
@@ -1806,6 +1893,10 @@ void setup() {
   else
     display = new Arduino_SH8601(bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT);
   if (!display->begin(QSPI_HZ)) USBSerial.println("display init failed");
+  // a finger on the screen at power-up: demo mode (a normal power-up leaves it)
+  for (int i = 0; i < 5 && !demoMode; i++, delay(40)) demoMode = touched();
+  ignoreTouch = demoMode;
+  if (demoMode) USBSerial.println("demo mode");
   display->fillScreen(0);
   display->setBrightness(DAY_BRIGHTNESS);
   panelColOffset = v2 ? 16 : 0;
@@ -1824,7 +1915,13 @@ void setup() {
   if (!fb || !fbOut || !sky || !fgC || !fgA || !base || !skyFrom || !skyTo) USBSerial.println("out of PSRAM for frame buffers");
   USBSerial.printf("weather32: board %s, RTC %s\n", v2 ? "V2 (CO5300)" : "original (SH8601)", rtcOk ? "ok" : "MISSING");
 
-  if (SOUND) USBSerial.printf("audio: %s\n", audio::begin(SOUND_VOLUME) ? "ok" : "codec not found");
+  prefs.begin("weather32");
+  soundOn = SOUND && prefs.getBool("sound", true);
+  volLevel = constrain((int)prefs.getUChar("vol", DEFAULT_VOLUME - 1), 0, 2);
+  if (SOUND) {
+    static const int LEVELS[3] = VOLUME_LEVELS;
+    USBSerial.printf("audio: %s\n", audio::begin(LEVELS[volLevel]) ? "ok" : "codec not found");
+  }
 
   bufferFree = xSemaphoreCreateBinary();
   frameReady = xSemaphoreCreateBinary();
@@ -1849,6 +1946,16 @@ void loop() {
   }
   pollTouch();
   updateMode();
+  if (demoMode) {  // next condition every few seconds
+    static uint32_t stepAt = 0;
+    static int step = -1;
+    if (step < 0 || millis() - stepAt >= DEMO_STEP_MS) {
+      step = (step + 1) % (int)(sizeof DEMO / sizeof DEMO[0]);
+      stepAt = millis();
+      previewCode = DEMO[step][0];
+      previewDay = DEMO[step][1];
+    }
+  }
 
   uint32_t t0 = micros();
   drawScreen();  // every frame: the effects are always moving

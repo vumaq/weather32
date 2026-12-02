@@ -1,13 +1,15 @@
 // Sound: the board's ES8311 codec on I2S, with the speaker amplifier enabled by GPIO 46.
-// Everything is synthesised (no sound files): a task on core 0 fills the I2S buffers with
-//   rain   - a soft hiss with single drops ticking in it, denser and louder for heavier rain
-//   wind   - a whoosh that rises and falls with gusts, only when it's windy
-//   thunder - a rolling rumble a moment after each lightning flash, with a crack for close ones
-//   chime  - two soft bell notes (on the hour, if turned on)
-// Drops and bells are resonators struck by an impulse: two multiplies a sample, no sinf.
+// A task on core 0 fills the I2S buffers with
+//   rain    - recordings (sounds.h), light to heavy, looped and blended by how heavy it is
+//   thunder - a recorded strike a moment after each lightning flash: a different one each time, a little
+//             faster or slower, nearer or further
+//   wind    - synthesised: a whoosh that rises and falls with gusts, only when it's windy
+//   chime   - synthesised: two soft bell notes (on the hour, if turned on)
+// Bells are resonators struck by an impulse: two multiplies a sample, no sinf.
 #pragma once
 #include <Wire.h>
 #include <ESP_I2S.h>
+#include "sounds.h"
 
 namespace audio {
 
@@ -72,7 +74,14 @@ volatile float wantRain = 0;    // 0..1
 volatile float wantWind = 0;    // 0..1
 volatile bool quiet = true;     // everything fades out (night, loading screen, sound off)
 volatile int thunderReq = 0;    // bumped for each lightning flash
+volatile float thunderNear = 1; // with it: 1 overhead .. 0 far away
 volatile int chimeReq = 0;      // bumped for each chime
+volatile int blipReq = 0;       // bumped for a short note (volume changed, sound on)
+// back to the screen: flash when the thunder's clap is heard (flashReq bumped; flash at flashAt)
+volatile int flashReq = 0;
+volatile uint32_t flashAt = 0;
+volatile float flashNear = 1;
+const uint32_t LATENCY_MS = 70;  // from working out a sample to hearing it (the DMA buffers)
 
 // ---- synthesis ------------------------------------------------------------------------------
 uint32_t rng = 0x9E3779B9;
@@ -105,24 +114,98 @@ struct Res {
   }
 };
 
-struct Thunder {
-  int wait = 0;          // samples before it's heard (light travels faster than sound)
-  int t = 0, len = 0;    // samples since it started, and how long it lasts
-  float amp = 0, crack = 0, lp1 = 0, lp2 = 0, roll = 0, rollTo = 0;
-  bool on = false;
+// ---- recorded clips (sounds.h): 4-bit IMA ADPCM at CLIP_RATE, played back at any speed ----------
+static const int16_t ADPCM_STEPS[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80,
+    88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544,
+    598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749,
+    3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487,
+    12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+static const int8_t ADPCM_INDEX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+
+struct Player {
+  const Clip *c = nullptr;
+  bool loop = false, on = false;
+  uint32_t pos = 0, frac = 0;  // in clip samples, and a 16-bit fraction of one
+  uint32_t step = 0;           // per output sample, 16.16 fixed point
+  int32_t k = -1;              // the clip sample s1 holds (s0 is the one before)
+  int32_t pred = 0;
+  int idx = 0;
+  float s0 = 0, s1 = 0, gain = 0, near = 1;
+  int wait = 0;                // output samples before it starts
+  bool flashed = true;         // thunder: the screen has been told about the clap
+
+  void rewind() {
+    pred = c->pred0;
+    idx = c->idx0;
+    k = -1;
+    s1 = pred / 32768.0f;
+  }
+  void start(const Clip *clip, float speed, bool looping) {
+    c = clip;
+    loop = looping;
+    step = (uint32_t)(speed * CLIP_RATE / RATE * 65536);
+    pos = frac = 0;
+    rewind();
+    s0 = s1;
+    on = true;
+  }
+  inline float next() {  // one decoded clip sample
+    k++;
+    uint8_t code = (c->data[k >> 1] >> ((k & 1) * 4)) & 15;
+    int st = ADPCM_STEPS[idx], d = st >> 3;
+    if (code & 4) d += st;
+    if (code & 2) d += st >> 1;
+    if (code & 1) d += st >> 2;
+    pred += (code & 8) ? -d : d;
+    pred = pred > 32767 ? 32767 : pred < -32768 ? -32768 : pred;
+    idx += ADPCM_INDEX[code & 7];
+    idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
+    return pred / 32768.0f;
+  }
+  inline float tick() {
+    if (!on) return 0;
+    if (wait > 0) {
+      wait--;
+      return 0;
+    }
+    int32_t ip = pos;
+    while (k < ip + 1) {
+      if (k + 1 >= (int32_t)c->samples) {  // the end
+        if (!loop) {
+          on = false;
+          return 0;
+        }
+        pos -= c->samples;  // round again (the loop's end runs into its start)
+        ip = pos;
+        rewind();
+        k = -1;
+        s0 = s1;
+        continue;
+      }
+      s0 = s1;
+      s1 = next();
+    }
+    float f = frac * (1.0f / 65536);
+    frac += step;
+    pos += frac >> 16;
+    frac &= 0xFFFF;
+    return (s0 + (s1 - s0) * f) * gain;
+  }
 };
 
 void task(void *) {
   static int16_t buf[BLOCK * 2];
-  static Res drops[10], bells[6];
-  static Thunder th[2];
-  int nextDrop = 0, nextBell = 0, chimeSeen = chimeReq, thunderSeen = thunderReq, bell2 = -1;
-  float rain = 0, wind = 0, master = 0;                        // smoothed levels
-  float hpL = 0, lpL = 0, hpR = 0, lpR = 0;                     // rain hiss filters
+  static Res bells[6];
+  static Player rainP[N_RAIN], th[2];
+  int chimeSeen = chimeReq, thunderSeen = thunderReq, blipSeen = blipReq, bell2 = -1, lastClip = -1;
+  static Res blip, blip2;
+  float rain = 0, wind = 0, master = 0;  // smoothed levels
+  float rainG[N_RAIN] = {0};
   float wLow = 0, wBand = 0, wFreq = 500, wFreqTo = 500, gust = 1, gustTo = 1;  // wind filter
-  float swell = 1, swellTo = 1;
   bool paOn = true;
   uint32_t silentBlocks = 0;
+  for (int i = 0; i < N_RAIN; i++) rainP[i].start(&RAIN_LOOPS[i], 1.0f, true);
   for (;;) {
     // per block: follow the targets smoothly (~1.5 s), pick new drift targets, start new sounds
     const float k = 1.0f - expf(-(float)BLOCK / (1.5f * RATE));
@@ -131,20 +214,39 @@ void task(void *) {
     master += ((quiet ? 0.0f : 1.0f) - master) * k;
     if (rnd() < 0.01f) wFreqTo = 300 + rnd() * 600;
     if (rnd() < 0.02f) gustTo = 0.45f + rnd() * 0.8f;
-    if (rnd() < 0.01f) swellTo = 0.8f + rnd() * 0.35f;
+    // rain: the recordings, light to heavy, each loudest at its own level, blended between
+    for (int i = 0; i < N_RAIN; i++) {
+      float at = 0.2f + 0.25f * i;
+      float g = max(0.0f, 1 - fabsf(rain - at) / 0.25f) * min(1.0f, rain / 0.15f) * (0.45f + 0.55f * rain);
+      rainP[i].gain = g * master;
+    }
     if (thunderReq != thunderSeen) {
       thunderSeen = thunderReq;
+      bool started = false;
       for (auto &h : th)
         if (!h.on) {
-          float near = rnd();  // 1: close by
-          h = Thunder();
-          h.on = true;
-          h.wait = (int)((0.3f + (1 - near) * 2.2f) * RATE);
-          h.len = (int)((2.5f + rnd() * 2.5f) * RATE);
-          h.amp = 0.35f + 0.45f * near;
-          h.crack = near > 0.6f ? (near - 0.6f) * 2.0f : 0;
+          started = true;
+          float near = thunderNear;  // 1: overhead
+          int c = (int)(rnd() * N_THUNDER) % N_THUNDER;
+          if (c == lastClip) c = (c + 1 + (int)(rnd() * (N_THUNDER - 1))) % N_THUNDER;  // never the same twice
+          lastClip = c;
+          h.start(&THUNDER[c], 0.85f + rnd() * 0.3f, false);  // a little slower or faster: deeper or brighter
+          h.wait = 0;
+          h.gain = 0.45f + 0.55f * near;
+          h.near = near;
+          h.flashed = false;  // the screen flashes when it reaches its clap
           break;
         }
+      if (!started) {  // both busy: flash anyway
+        flashNear = thunderNear;
+        flashAt = millis();
+        flashReq++;
+      }
+    }
+    if (blipReq != blipSeen) {
+      blipSeen = blipReq;
+      blip.strike(1567.98f, 0.12f, 0.2f);  // G6, short
+      blip2.strike(1567.98f * 2.76f, 0.05f, 0.04f);
     }
     if (chimeReq != chimeSeen) {
       chimeSeen = chimeReq;
@@ -153,72 +255,28 @@ void task(void *) {
       bells[1].strike(1318.5f * 2.76f, 0.5f, 0.05f);
       bells[2].strike(1318.5f * 5.4f, 0.2f, 0.02f);
     }
-    for (auto &dr : drops) dr.check();
     for (auto &bl : bells) bl.check();
-    bool any = master > 0.002f;
+    blip.check();
+    blip2.check();
+    bool any = master > 0.002f || blip.live;
     for (auto &h : th) any |= h.on;
     any |= bell2 >= 0;
     for (auto &bl : bells) any |= bl.live;
 
     for (int i = 0; i < BLOCK; i++) {
       float l = 0, r = 0;
-      if (master > 0.002f) {
-        // rain: hiss, band-limited (cut the hum below and the fizz above)
-        if (rain > 0.002f) {
-          float a = 0.25f + 0.35f * rain;  // heavier rain is brighter
-          lpL += (noise() - lpL) * a;
-          hpL += (lpL - hpL) * 0.03f;
-          lpR += (noise() - lpR) * a;
-          hpR += (lpR - hpR) * 0.03f;
-          swell += (swellTo - swell) * 0.00002f;
-          float g = rain * rain * 0.32f * swell;
-          l += (lpL - hpL) * g;
-          r += (lpR - hpR) * g;
-          // single drops: more of them, and louder, the heavier it is
-          if (--nextDrop <= 0) {
-            drops[(int)(rnd() * 10)].strike(1400 + rnd() * 3600, 0.004f + rnd() * 0.01f, (0.08f + rnd() * 0.25f) * rain);
-            float perSec = 3 + 45 * rain * rain;
-            nextDrop = (int)(-logf(1 - rnd() * 0.999f) * RATE / perSec);
-          }
-        }
-        float d = 0;
-        for (auto &dr : drops) d += dr.tick();
-        l += d;
-        r += d;
-        // wind: brown-ish noise through a slowly wandering band-pass, rising and falling in gusts
-        if (wind > 0.002f) {
-          wFreq += (wFreqTo - wFreq) * 0.00005f;
-          gust += (gustTo - gust) * 0.00003f;
-          float f = 2 * sinf(PI * wFreq / RATE);
-          float hi = noise() - wLow - 1.2f * wBand;  // state-variable filter, Q about 0.8
-          wBand += f * hi;
-          wLow += f * wBand;
-          float s = wBand * wind * gust * 0.5f;
-          l += s;
-          r += s;
-        }
-        l *= master;  // the ambience fades in and out as a whole
-        r *= master;
-      }
-      // thunder: a rumble that rolls (its loudness wanders), and for a close strike a crack first
-      for (auto &h : th) {
-        if (!h.on) continue;
-        if (h.wait > 0) {
-          h.wait--;
-          continue;
-        }
-        float t = (float)h.t / RATE;
-        float env = min(1.0f, t / 0.06f) * expf(-t / (h.len / (float)RATE * 0.35f));
-        if ((h.t & 511) == 0) h.rollTo = 0.35f + rnd() * 0.9f;
-        h.roll += (h.rollTo - h.roll) * 0.0015f;
-        float n = noise();
-        h.lp1 += (n - h.lp1) * 0.06f;      // low rumble
-        h.lp2 += (h.lp1 - h.lp2) * 0.15f;
-        float s = h.lp2 * 3.2f * env * h.roll * h.amp;
-        if (h.crack > 0 && t < 0.25f) s += n * h.crack * 0.35f * expf(-t / 0.05f);
-        l += s * master;
-        r += s * master;
-        if (++h.t >= h.len) h.on = false;
+      for (auto &p : rainP)
+        if (p.gain > 0.001f) l += p.tick();
+      for (auto &h : th) l += h.tick() * master;
+      // wind: brown-ish noise through a slowly wandering band-pass, rising and falling in gusts
+      if (wind > 0.002f && master > 0.002f) {
+        wFreq += (wFreqTo - wFreq) * 0.00005f;
+        gust += (gustTo - gust) * 0.00003f;
+        float f = 2 * sinf(PI * wFreq / RATE);
+        float hi = noise() - wLow - 1.2f * wBand;  // state-variable filter, Q about 0.8
+        wBand += f * hi;
+        wLow += f * wBand;
+        l += wBand * wind * gust * 0.5f * master;
       }
       // chime: second note after the first
       if (bell2 >= 0 && bell2-- == 0) {
@@ -229,13 +287,21 @@ void task(void *) {
       float b = 0;
       for (auto &bl : bells) b += bl.tick();
       l += b * master;
-      r += b * master;
+      l += blip.tick() + blip2.tick();  // heard even when the rest is quiet: it's the answer to a tap
       // soft clip
       l = l > 1 ? 1 : l < -1 ? -1 : l * (1.5f - 0.5f * l * l);
-      r = r > 1 ? 1 : r < -1 ? -1 : r * (1.5f - 0.5f * r * r);
+      r = l;  // one speaker
       buf[i * 2] = (int16_t)(l * 30000);
       buf[i * 2 + 1] = (int16_t)(r * 30000);
     }
+    // thunder: tell the screen when the clap it has just worked out will be heard
+    for (auto &h : th)
+      if (h.on && !h.flashed && h.wait == 0 && h.pos >= h.c->peak) {
+        h.flashed = true;
+        flashNear = h.near;
+        flashAt = millis() + LATENCY_MS;
+        flashReq++;
+      }
     // amplifier off after a few seconds of silence (no hiss at night), back on when there's sound
     silentBlocks = any ? 0 : silentBlocks + 1;
     bool wantPa = silentBlocks < (uint32_t)(3 * RATE / BLOCK);
