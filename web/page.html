@@ -148,7 +148,15 @@ const $=id=>document.getElementById(id);let S={},chosen=null;
 function hourName(h){return h==0?'12am':h<12?h+'am':h==12?'12pm':(h-12)+'pm'}
 for(const id of['dimStart','dimEnd'])for(let h=0;h<24;h++)$(id).add(new Option(hourName(h),h));
 function note(t,tone){$('msg').textContent=t;$('msg').dataset.tone=tone||''}
-function dirty(){note('Unsaved changes')}
+// the settings as the page shows them, in the board's own form
+function form(){return{fahrenheit:$('temp').dataset.v=='1',wind:+$('wind').dataset.v,dayBright:+$('dayBright').value,nightBright:+$('nightBright').value,
+    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,
+    mono:$('mono').checked,sound:$('sound').checked,volume:+$('volume').dataset.v,soundWhenDim:$('soundWhenDim').checked,chime:$('chime').checked}}
+// anything different from what the board has: changed and then changed back is no change
+function changed(){const f=form();for(const k in f)if(f[k]!==S[k])return true;
+  if(chosen&&(chosen.name!=S.place||chosen.timezone!=S.tzName))return true;
+  return $('lat').value.trim()!=S.lat||$('lon').value.trim()!=S.lon}
+function dirty(){if(changed())note('Unsaved changes');else if($('msg').textContent=='Unsaved changes')note('')}
 for(const s of document.querySelectorAll('[data-save]'))for(const ev of['input','change'])s.addEventListener(ev,e=>{if(e.target.id!='q')dirty()});
 function seg(id,v){for(const b of $(id).children)b.setAttribute('aria-pressed',b.dataset.v==v);$(id).dataset.v=v}
 for(const id of['temp','wind','volume'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined){seg(id,e.target.dataset.v);dirty()}};
@@ -196,9 +204,7 @@ $('findBtn').onclick=async()=>{
   $('places').hidden=!list.length};
 $('q').onkeydown=e=>{if(e.key=='Enter')$('findBtn').onclick()};
 $('saveBtn').onclick=async()=>{
-  const b={fahrenheit:$('temp').dataset.v=='1',wind:+$('wind').dataset.v,dayBright:+$('dayBright').value,nightBright:+$('nightBright').value,
-    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,
-    mono:$('mono').checked,sound:$('sound').checked,volume:+$('volume').dataset.v,soundWhenDim:$('soundWhenDim').checked,chime:$('chime').checked};
+  const b=form();
   if(chosen){b.place=chosen.name;b.tzName=chosen.timezone}
   if($('lat').value!=S.lat||$('lon').value!=S.lon||chosen){b.lat=$('lat').value.trim();b.lon=$('lon').value.trim();if(!chosen)b.place=b.lat+', '+b.lon}
   const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
