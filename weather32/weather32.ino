@@ -313,6 +313,7 @@ volatile int demoPick = -1;  // -1 cycles through them all; otherwise the one DE
 const uint32_t DEMO_STEP_MS = 8000;
 const uint32_t DEMO_WINDOW_MS = 5000;  // after power-up: a hold that starts by then...
 const uint32_t DEMO_HOLD_MS = 3000;    // ...and lasts this long starts demo mode
+volatile uint32_t demoHoldSince = 0;    // while that hold goes on: when it started (the screen dims as it does)
 const int8_t DEMO[][2] = {  // weather code, time of day (0 night, 1 day, 2 dusk)
     {0, 1},  {0, 2},  {0, 0},  {2, 1},  {2, 0},  {3, 1},  {45, 1}, {45, 0},
     {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1},
@@ -1961,7 +1962,13 @@ void updateMode() {
   dimNow = level;
   // fade along a curve that looks even to the eye: equal ratios, not equal steps
   float lo = max(1, (int)cfg.nightBright), hi = max(1, (int)cfg.dayBright);
-  wantBrightness = constrain((int)lroundf(hi * powf(lo / hi, level)), 0, 255);
+  int b = constrain((int)lroundf(hi * powf(lo / hi, level)), 0, 255);
+  // the demo mode hold: the screen dims to a fifth over the 3 s, so you know it's counting; demo mode is
+  // then at full brightness
+  uint32_t since = demoHoldSince;
+  if (demoMode) b = 255;
+  else if (since) b = max(1, (int)lroundf(b * (1 - 0.8f * min(1.0f, (float)(millis() - since) / DEMO_HOLD_MS))));
+  wantBrightness = b;
 }
 
 // ---- serial -----------------------------------------------------------------
@@ -2125,6 +2132,7 @@ void setup() {
   // core 1, sharing time with the drawing loop: core 0 is kept busy sending frames
   xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 1);
   updater::begin();
+  USBSerial.printf("boot: ready at %lu ms\n", (unsigned long)millis());  // touches before this aren't seen
 }
 
 void loop() {
@@ -2142,7 +2150,10 @@ void loop() {
   static uint32_t demoHold = 0;
   if (!demoChecked) {
     if (touched()) {
-      if (!demoHold && millis() <= DEMO_WINDOW_MS) demoHold = millis() | 1;
+      if (!demoHold && millis() <= DEMO_WINDOW_MS) {
+        demoHold = millis() | 1;
+        USBSerial.printf("demo hold: finger down at %lu ms\n", (unsigned long)millis());
+      }
       if (demoHold) ignoreTouch = true;  // until it lifts
       if (demoHold && millis() - demoHold >= DEMO_HOLD_MS) {
         demoMode = true;
@@ -2150,8 +2161,10 @@ void loop() {
         USBSerial.println("demo mode");
       }
     } else {
+      if (demoHold) USBSerial.printf("demo hold: let go after %lu ms\n", (unsigned long)(millis() - demoHold));
       demoHold = 0;  // let go too soon
     }
+    demoHoldSince = demoMode ? 0 : demoHold;
     if (demoMode || (!demoHold && millis() > DEMO_WINDOW_MS)) demoChecked = true;  // (already on with no Wi-Fi saved)
   }
   pollTouch();
