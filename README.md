@@ -31,10 +31,10 @@ https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-
   (all set on the settings page). Touch the screen while it's dimmed to wake it fully for 2 minutes.
 - **Touch:** tap to step through three volumes; hold for a second to turn the sound off or on. The speaker in the top bar
   shows which (an ✕ when off). Kept over a restart
-- **Demo mode and settings:** touch the screen within 4 seconds of plugging it in (or start a new board, which has no
-  Wi-Fi saved) and it steps through the weather and times of day, 8 seconds each, and opens its settings page: join the
+- **Demo mode and settings:** hold a finger on the screen for 3 seconds, starting within 5 seconds of plugging it in
+  (or start a new board, which has no Wi-Fi saved) and it steps through the weather and times of day, 8 seconds each, and opens its settings page: join the
   board's own Wi-Fi network `weather32` (no password) and the page opens, or go to http://192.168.4.1. The top bar says
-  so in turn with DEMO MODE. Plug it in again without touching it to leave. Touch it after it powers up: a finger
+  so in turn with DEMO MODE. Plug it in again without touching it to leave. Start the hold after it powers up: a finger
   already on the screen as it's plugged in isn't seen (the touch controller takes it as the empty screen)
 - Smooth animation: double-buffered, drawing on one core while the other streams frames to the panel over DMA
   (about 50 fps with rain); only the parts the effects touched are redrawn each frame
@@ -50,8 +50,9 @@ compiling in and settings survive a restart and new firmware.
 
 ### Opening the settings page
 
-1. Put the board in demo mode: plug it in, then touch the screen within 4 seconds. Touch it after it powers up, not
-   before: holding a finger on the screen while plugging it in doesn't work, because the touch controller takes
+1. Put the board in demo mode: plug it in, then within 5 seconds put a finger on the screen and hold it there for
+   3 seconds, until it beeps and DEMO MODE shows (with sound off there's no beep). Start the hold after it powers
+   up, not before: holding a finger on the screen while plugging it in doesn't work, because the touch controller takes
    whatever it feels at power-up as the empty screen and ignores it. A board with no Wi-Fi saved (a new one, or after
    the `X` serial command) starts in demo mode by itself.
 2. On a phone or laptop, join the Wi-Fi network **`weather32`** (it has no password). The top bar on the board takes

@@ -310,7 +310,8 @@ int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
 // demo mode: started by a finger on the screen at power-up; cycles through the weather and times of day
 bool demoMode = false, ignoreTouch = false;
 const uint32_t DEMO_STEP_MS = 8000;
-const uint32_t DEMO_WINDOW_MS = 4000;  // after power-up: a finger on the screen by then starts it
+const uint32_t DEMO_WINDOW_MS = 5000;  // after power-up: a hold that starts by then...
+const uint32_t DEMO_HOLD_MS = 3000;    // ...and lasts this long starts demo mode
 const int8_t DEMO[][2] = {  // weather code, time of day (0 night, 1 day, 2 dusk)
     {0, 1},  {0, 2},  {0, 0},  {2, 1},  {2, 0},  {3, 1},  {45, 1}, {45, 0},
     {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1},
@@ -2098,13 +2099,22 @@ void loop() {
   }
   // a finger put on the screen in the first few seconds after power-up: demo mode. (One already there
   // as it powers up isn't seen: the touch chip takes it as the untouched screen when it calibrates.)
+  // demo mode: a 3 s hold starting in the first 5 s (the touches of that hold don't change the sound)
   static bool demoChecked = false;
+  static uint32_t demoHold = 0;
   if (!demoChecked) {
     if (touched()) {
-      demoMode = ignoreTouch = true;
-      USBSerial.println("demo mode");
+      if (!demoHold && millis() <= DEMO_WINDOW_MS) demoHold = millis() | 1;
+      if (demoHold) ignoreTouch = true;  // until it lifts
+      if (demoHold && millis() - demoHold >= DEMO_HOLD_MS) {
+        demoMode = true;
+        if (cfg.sound) audio::blipReq++;
+        USBSerial.println("demo mode");
+      }
+    } else {
+      demoHold = 0;  // let go too soon
     }
-    if (demoMode || millis() > DEMO_WINDOW_MS) demoChecked = true;  // (already on with no Wi-Fi saved)
+    if (demoMode || (!demoHold && millis() > DEMO_WINDOW_MS)) demoChecked = true;  // (already on with no Wi-Fi saved)
   }
   pollTouch();
   saveIfDue();
