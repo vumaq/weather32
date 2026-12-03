@@ -61,6 +61,21 @@ Settings defaults() {
 Settings cfg;
 Preferences store;
 
+// the settings network's password (demo mode): empty for an open network, else 8-63 characters (WPA2). Never shown Kept on its
+// own, not in Settings, so boards from before keep their settings
+char apPass[64] = "";
+bool validApPass(const char *p) {
+  size_t n = strlen(p);
+  if (n < 8 || n > 63) return false;
+  for (; *p; p++)
+    if (*p < 0x21 || *p > 0x7E) return false;  // letters, digits and symbols: easy to type on a phone
+  return true;
+}
+void saveApPass(const char *p) {
+  strlcpy(apPass, p, sizeof apPass);
+  store.putString("appass", apPass);
+}
+
 void loadSettings() {
   store.begin("weather32");
   cfg = defaults();
@@ -73,6 +88,8 @@ void loadSettings() {
   cfg.place[sizeof cfg.place - 1] = cfg.lat[sizeof cfg.lat - 1] = cfg.lon[sizeof cfg.lon - 1] = 0;
   cfg.tzName[sizeof cfg.tzName - 1] = cfg.tz[sizeof cfg.tz - 1] = 0;
   cfg.volume = min<uint8_t>(cfg.volume, 2);
+  store.getString("appass", apPass, sizeof apPass);
+  if (apPass[0] && !validApPass(apPass)) apPass[0] = 0;
 }
 
 // writing to flash stalls the screen for a moment, so changes are kept a few seconds after the last one

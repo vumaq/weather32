@@ -2057,6 +2057,7 @@ void pollSerial() {
         USBSerial.println("update: checking");
       } else if (line == "X") {  // forget everything: a new board
         store.remove("cfg");
+        store.remove("appass");
         USBSerial.println("settings cleared (restarting)");
         USBSerial.flush();
         delay(200);

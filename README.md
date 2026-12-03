@@ -35,7 +35,7 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**, in a 3
   shows which (an ✕ when off). Kept over a restart
 - **Demo mode and settings:** hold a finger on the screen for 3 seconds, starting within 5 seconds of plugging it in
   (or start a new board, which has no Wi-Fi saved) and it steps through the weather and times of day, 8 seconds each (or holds one, picked on the settings page), and opens its settings page: join the
-  board's own Wi-Fi network `weather32` (no password) and the page opens, or go to http://192.168.4.1. The top bar says
+  board's own Wi-Fi network `weather32` (open, or with the password you set) and the page opens, or go to http://192.168.4.1. The top bar says
   so in turn with DEMO MODE. Plug it in again without touching it to leave. Start the hold after it powers up: a finger
   already on the screen as it's plugged in isn't seen (the touch controller takes it as the empty screen)
 - Smooth animation: double-buffered, drawing on one core while the other streams frames to the panel over DMA
@@ -71,8 +71,9 @@ compiling in and settings survive a restart and new firmware.
    up, not before: holding a finger on the screen while plugging it in doesn't work, because the touch controller takes
    whatever it feels at power-up as the empty screen and ignores it. A board with no Wi-Fi saved (a new one, or after
    the `X` serial command) starts in demo mode by itself.
-2. On a phone or laptop, join the Wi-Fi network **`weather32`** (it has no password). The top bar on the board takes
-   turns showing DEMO MODE, "Settings: Wi-Fi weather32" and "then open 192.168.4.1".
+2. On a phone or laptop, join the Wi-Fi network **`weather32`**. It's open unless you've given it a password (see
+   below). The top bar on the board takes turns showing DEMO MODE, "Settings: Wi-Fi weather32" and "then open
+   192.168.4.1".
 3. The settings page usually opens by itself. If it doesn't, open **http://192.168.4.1** in a browser (type the
    `http://`). If the phone says the network has no internet, choose to stay connected; it only serves this page.
 4. When you're done, plug the board in again without touching the screen. It leaves demo mode, and the `weather32`
@@ -98,6 +99,12 @@ the page can be reached on the board's home network address too.
   or the network isn't in range (it gives up after 20 seconds).
 - The password is kept on the board but never shown or sent back out, not even to this page. To change it, or to join
   the same network again, type it again. Only 2.4 GHz networks work (the ESP32-S3 has no 5 GHz radio).
+- **Require a password to join weather32**: a switch for the board's own settings network. Without a password, anyone
+  nearby can join it while the board is in demo mode, and what's typed on this page, your Wi-Fi password included,
+  goes over the air unencrypted. Turn it on, type a password (8 to 63 letters, digits or symbols, no spaces) and
+  **Save password**: the network restarts, and from then on joining `weather32` asks for it. Turning the switch off
+  makes it open again. The password is never shown, on the board or on this page, so keep a note of it: if
+  it's forgotten, the only way back in is the `X` serial command over USB, which resets every setting.
 
 **Location**
 - The current place and its time zone.
@@ -137,14 +144,15 @@ the page can be reached on the board's home network address too.
 - If a new version keeps restarting (3 times without running for 30 seconds), the board goes back to the version
   before, which it keeps in its other firmware slot.
 
-Press **Save** at the bottom to keep the Location, Units, Screen and Sound settings; they take effect straight away.
-"Saved" shows beside it, or why not (for example a latitude out of range).
+Location, Units, Screen and Sound settings are saved as you change them, with no Save button: sliders when you let
+go, typed boxes when you leave them or press Enter. They take effect straight away. "Saved" shows briefly at the bottom,
+or why not (for example a latitude out of range).
 
 ### Defaults
 
 A new board starts with no Wi-Fi, at Christchurch, NZ (Pacific/Auckland), in °C and km/h, full brightness by day,
 dimming from 11pm to 5am to 7% over 30 minutes in black and white, with sound on at medium, silent at night and no
-chime. The `X` serial command puts it back to these.
+chime, and an open settings network. The `X` serial command puts it back to these.
 
 ## Build and flash
 

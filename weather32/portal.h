@@ -31,6 +31,12 @@ DNSServer dns;
 bool on = false;
 volatile int joinState = 0;  // 0 none, 1 connecting, 2 connected, 3 failed
 uint32_t joinSince = 0;
+uint32_t restartApAt = 0;  // a new password for the settings network: restart it then (after the page's answer)
+
+void startAp() {
+  WiFi.softAP(PORTAL_SSID, apPass[0] ? apPass : nullptr);  // WPA2 with a password; open without
+  USBSerial.printf("portal: Wi-Fi \"%s\" %s\n", PORTAL_SSID, apPass[0] ? "with a password" : "open");
+}
 
 #include "page.h"  // the page itself: web/page.html, built by tools/make_page.py
 
@@ -56,6 +62,7 @@ void handleSettingsGet() {
   JsonDocument d;
   d["ssid"] = cfg.ssid;
   d["passSaved"] = cfg.pass[0] != 0;  // never the password itself
+  d["apPassSet"] = apPass[0] != 0;    // nor this one
   d["place"] = cfg.place;
   d["lat"] = cfg.lat;
   d["lon"] = cfg.lon;
@@ -181,6 +188,23 @@ void handleWifi() {
   saveSoon(500);
   server.send(200, "text/plain", "ok");
   join();
+}
+
+// the settings network's own password: {"pass": "..."} sets it, {"pass": ""} makes it open again
+void handleApPass() {
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("plain")) || !in["pass"].is<const char *>()) {
+    server.send(400, "text/plain", "need pass");
+    return;
+  }
+  const char *p = in["pass"];
+  if (*p && !validApPass(p)) {
+    server.send(400, "text/plain", "8 to 63 letters, digits or symbols, no spaces");
+    return;
+  }
+  saveApPass(p);
+  server.send(200, "text/plain", "ok");
+  restartApAt = millis() + 1500 | 1;  // once the answer has reached the page
 }
 
 void handleStatus() {
@@ -342,7 +366,7 @@ void handleOther() {  // any other address (phones checking for a captive portal
 void begin() {
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(PORTAL_IP, PORTAL_IP, IPAddress(255, 255, 255, 0));
-  WiFi.softAP(PORTAL_SSID);
+  startAp();
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   dns.start(53, "*", PORTAL_IP);
   server.on("/", HTTP_GET, [] {
@@ -355,6 +379,7 @@ void begin() {
   server.on("/api/scan", HTTP_GET, handleScan);
   server.on("/api/wifi", HTTP_POST, handleWifi);
   server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/appass", HTTP_POST, handleApPass);
   server.on("/api/places", HTTP_GET, handlePlaces);
   server.on("/api/update", HTTP_GET, handleUpdateGet);
   server.on("/api/update", HTTP_POST, handleUpdatePost);
@@ -378,6 +403,10 @@ void poll() {
   if (!on) return;
   dns.processNextRequest();
   server.handleClient();
+  if (restartApAt && (long)(millis() - restartApAt) >= 0) {
+    restartApAt = 0;
+    startAp();  // phones on it drop off, and join again with the new password
+  }
   // joining the home network: give up after 20 s (and stop retrying, which would make the board's own
   // network hop channels and drop phones)
   if (joinState == 1) {
