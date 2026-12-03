@@ -9,11 +9,14 @@
 //   POST /api/wifi         {ssid, pass}: keep them and join
 //   GET  /api/status       the Wi-Fi connection: none / connecting / connected / failed
 //   GET  /api/places?q=    towns matching q (Open-Meteo's geocoding; needs the internet)
+//   GET  /api/update       this version, and the latest release (checks GitHub when asked: ?check=1)
+//   POST /api/update       install the latest release (then it restarts)
 //   POST /api/restart      leave demo mode
 #pragma once
 #include <WebServer.h>
 #include <DNSServer.h>
 #include "zones.h"
+#include "updater.h"
 
 static const char *PORTAL_SSID = "weather32";
 static const IPAddress PORTAL_IP(192, 168, 4, 1);
@@ -95,6 +98,15 @@ footer .in{max-width:560px;margin:0 auto;display:flex;gap:10px;align-items:cente
 <div class="switch"><span>Chime on the hour</span><input type="checkbox" id="chime"></div>
 <p class="muted">On the board: tap the screen for the next volume, hold it for a second to turn sound off or on.</p>
 </section>
+
+<section><h2>Firmware</h2>
+<div>This board: <b id="fwNow"></b></div>
+<div id="fwMsg" class="status muted"></div>
+<div class="row" style="margin-top:10px"><button class="btn ghost" id="fwCheck" type="button">Check for updates</button>
+<button class="btn" id="fwInstall" type="button" hidden>Install</button></div>
+<p class="muted">Updates come from the weather32 releases on GitHub. Your settings are kept. Keep the board plugged in
+while it installs; it restarts when it's done (plug it in again with the 3 second hold to come back to this page).</p>
+</section>
 </main>
 <footer><div class="in"><div class="msg" id="msg"></div><button class="btn" id="saveBtn" type="button">Save</button></div></footer>
 <script>
@@ -153,7 +165,20 @@ $('saveBtn').onclick=async()=>{
   const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   $('msg').textContent=r.ok?'Saved':'Not saved: '+await r.text();if(r.ok){chosen=null;load()}
   setTimeout(()=>$('msg').textContent='',4000)};
-load();
+let fwPoll=null;
+async function fw(check){
+  const r=await(await fetch('/api/update'+(check?'?check=1':''))).json();const m=$('fwMsg');
+  $('fwNow').textContent='v'+r.version;$('fwInstall').hidden=r.state!='available';
+  m.className='status '+(r.state=='available'||r.state=='done'?'ok':/failed/.test(r.state)?'bad':'muted');
+  m.textContent={checking:'Checking...',up_to_date:'Up to date (latest is v'+r.latest+')',available:'v'+r.latest+' is available',
+    no_release:'No releases on GitHub yet',offline:'Checking needs the internet: connect the board to Wi-Fi first',
+    check_failed:'Couldn\'t check: '+r.error,installing:'Installing v'+r.latest+'... '+r.progress+'% (keep it plugged in)',
+    install_failed:'Install failed: '+r.error+'. Nothing changed',done:'Installed. The board is restarting'}[r.state]||'';
+  $('fwCheck').disabled=r.state=='installing'||r.state=='checking';
+  clearTimeout(fwPoll);if(r.state=='checking'||r.state=='installing'||check)fwPoll=setTimeout(()=>fw(false),r.state=='checking'||check?800:1000)}
+$('fwCheck').onclick=()=>fw(true);
+$('fwInstall').onclick=async()=>{$('fwInstall').hidden=true;await fetch('/api/update',{method:'POST'});fw(false)};
+load();fw(true);
 </script></body></html>)HTML";
 
 const char *ruleFor(const char *name) {  // the POSIX rule for an IANA zone name, or nullptr
@@ -373,6 +398,34 @@ void handlePlaces() {
   sendJson(200, out);
 }
 
+void handleUpdateGet() {
+  using namespace updater;
+  static const char *names[] = {"idle", "checking", "up_to_date", "available", "no_release", "offline",
+                                "check_failed", "installing", "install_failed", "done"};
+  if (server.hasArg("check") && state != CHECKING && state != INSTALLING && state != DONE) {
+    state = CHECKING;
+    wantCheck = true;
+  }
+  JsonDocument d;
+  d["version"] = FW_VERSION;
+  d["state"] = names[state];
+  d["latest"] = latest;
+  d["progress"] = progress;
+  d["error"] = error;
+  sendJson(200, d);
+}
+
+void handleUpdatePost() {
+  if (updater::state != updater::AVAILABLE) {
+    server.send(409, "text/plain", "no update to install");
+    return;
+  }
+  updater::state = updater::INSTALLING;
+  updater::progress = 0;
+  updater::wantInstall = true;
+  server.send(200, "text/plain", "ok");
+}
+
 void handleOther() {  // any other address (phones checking for a captive portal): the page
   server.sendHeader("Location", String("http://") + PORTAL_IP.toString() + "/", true);
   server.send(302, "text/plain", "");
@@ -394,6 +447,8 @@ void begin() {
   server.on("/api/wifi", HTTP_POST, handleWifi);
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/places", HTTP_GET, handlePlaces);
+  server.on("/api/update", HTTP_GET, handleUpdateGet);
+  server.on("/api/update", HTTP_POST, handleUpdatePost);
   server.on("/api/restart", HTTP_POST, [] {
     server.send(200, "text/plain", "ok");
     delay(300);

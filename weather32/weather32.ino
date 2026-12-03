@@ -1393,7 +1393,11 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   fgMode = true;
   // top bar: weekday + time left, Wi-Fi bars right
   char buf[40];
-  if (demoMode) {  // and, in turn, how to reach the settings page
+  if (updater::state == updater::INSTALLING || updater::state == updater::DONE) {
+    if (updater::state == updater::DONE) snprintf(buf, sizeof buf, "Updated: restarting");
+    else snprintf(buf, sizeof buf, "Updating... %d%%", (int)updater::progress);
+    drawTextS(fTop, buf, LEFT_X, 50, C_WHITE);
+  } else if (demoMode) {  // and, in turn, how to reach the settings page
     static const char *MSG[3] = {"DEMO MODE", "Settings: Wi-Fi weather32", "then open 192.168.4.1"};
     drawTextS(fTop, MSG[millis() / 3000 % 3], LEFT_X, 50, C_WHITE);
   } else if (timeValid()) {
@@ -1710,7 +1714,8 @@ void drawScreen() {
     float kmh = isnan(w.wind) ? 0 : w.wind / windPerKmh();
     audio::wantRain = rainLv;
     audio::wantWind = constrain((kmh - 15) / 40, 0.0f, 1.0f);
-    audio::quiet = !cfg.sound || loading || (!cfg.soundWhenDim && dimNow > 0);
+    bool updating = updater::state == updater::INSTALLING || updater::state == updater::DONE;
+    audio::quiet = !cfg.sound || loading || updating || (!cfg.soundWhenDim && dimNow > 0);
     static int chimedHour = -1;
     if (cfg.chime && timeValid() && lt.tm_min == 0 && lt.tm_hour != chimedHour && !audio::quiet) audio::chimeReq++;
     if (timeValid() && lt.tm_min == 0) chimedHour = lt.tm_hour;
@@ -1726,7 +1731,7 @@ void drawScreen() {
                                                         : WIFI_SEEK + (millis() / 350) % 5;
   uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
                  (uint32_t)code * 131 + day * 3 + wifiUp + (previewCode != -2) * 7919 +
-                 (cfg.sound * 3 + cfg.volume + 1) * 15485863 + (demoMode ? millis() / 3000 % 3 + 1 : 0) * 7 +
+                 (cfg.sound * 3 + cfg.volume + 1) * 15485863 + (demoMode ? millis() / 3000 % 3 + 1 : 0) * 7 + (updater::state * 101 + updater::progress) * 7919 +
                  (w.ok ? 0 : (previewLoad >= 0 ? previewLoad : netState) * 104729 + (millis() / 500) % 4 * 1299709);  // loading text and its dots
   static uint32_t fgKey = 0xFFFFFFFF;
   if (key != fgKey) {
@@ -2000,6 +2005,10 @@ void pollSerial() {
       } else if (line == "Z") {  // demo mode (and the settings page) without a touch at power-up
         demoMode = true;
         USBSerial.println("demo mode");
+      } else if (line.length() > 1 && line[0] == 'U') {  // U<url>: install firmware from there (testing)
+        updater::testUrl = line.substring(1);
+        updater::wantInstall = true;
+        USBSerial.println("update: installing from the given address");
       } else if (line == "X") {  // forget everything: a new board
         store.remove("cfg");
         USBSerial.println("settings cleared (restarting)");
@@ -2044,6 +2053,7 @@ bool i2cPresent(uint8_t addr) {
 void setup() {
   USBSerial.begin(115200);
   USBSerial.setTxTimeoutMs(0);  // never wait on USB output: with the port closed each print would stall the drawing
+  updater::bootCheck();  // before anything that could crash
   loadSettings();
   demoMode = !cfg.ssid[0];  // nothing to connect to yet: demo mode, with the settings page
   setenv("TZ", cfg.tz, 1);
@@ -2075,7 +2085,7 @@ void setup() {
   skyTo = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   fbA = fb;
   if (!fb || !fbOut || !sky || !fgC || !fgA || !base || !skyTo) USBSerial.println("out of PSRAM for frame buffers");
-  USBSerial.printf("weather32: board %s, RTC %s\n", v2 ? "V2 (CO5300)" : "original (SH8601)", rtcOk ? "ok" : "MISSING");
+  USBSerial.printf("weather32 v" FW_VERSION ": board %s, RTC %s\n", v2 ? "V2 (CO5300)" : "original (SH8601)", rtcOk ? "ok" : "MISSING");
 
   USBSerial.printf("audio: %s\n", audio::begin(VOLUME_LEVELS[cfg.volume]) ? "ok" : "codec not found");
 
@@ -2090,6 +2100,7 @@ void setup() {
   weatherLock = xSemaphoreCreateMutex();
   // core 1, sharing time with the drawing loop: core 0 is kept busy sending frames
   xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 1);
+  updater::begin();
 }
 
 void loop() {
@@ -2121,6 +2132,7 @@ void loop() {
   }
   pollTouch();
   saveIfDue();
+  updater::confirmWhenRunning();
   updateMode();
   if (demoMode) {  // next condition every few seconds
     static uint32_t stepAt = 0;

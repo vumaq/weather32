@@ -104,6 +104,17 @@ the page can be reached on the board's home network address too.
 - **Keep playing at night:** otherwise it's silent while the screen is dimmed.
 - **Chime on the hour:** two soft bell notes.
 
+**Firmware**
+- This board's version. The page checks GitHub for a newer release when it opens (this needs the board to be on
+  Wi-Fi); **Check for updates** asks again.
+- When there's a newer one, **Install** downloads it (about 2.7 MB) and shows its progress, as does the board's top
+  bar ("Updating... 45%"). Sound is off while it installs. Keep the board plugged in. When it's done the board restarts into the new version, out of
+  demo mode. Your settings are kept.
+- The download is checked twice: the HTTPS connection must really be GitHub's, and the file must be a complete,
+  valid firmware before the board switches to it. If anything goes wrong it stays on the version it has.
+- If a new version keeps restarting (3 times without running for 30 seconds), the board goes back to the version
+  before, which it keeps in its other firmware slot.
+
 Press **Save** at the bottom to keep the Location, Units, Screen and Sound settings; they take effect straight away.
 "Saved" shows beside it, or why not (for example a latitude out of range).
 
@@ -138,6 +149,22 @@ chime. The `X` serial command puts it back to these.
    On Linux your user needs to be in the `dialout` group to use the port.
 4. It starts in demo mode: join the `weather32` Wi-Fi network from a phone and set it up (see Settings).
 
+## Releasing an update
+
+Boards install releases of this repository from their settings page. To make one:
+
+1. Raise `FW_VERSION` in `weather32/version.h` (for example to `1.0.1`) and commit it.
+2. Tag that commit with the same version and push the tag:
+   ```sh
+   git tag v1.0.1 && git push origin main v1.0.1
+   ```
+3. The **Release** GitHub Action (`.github/workflows/release.yml`) builds the firmware and publishes a release with
+   `weather32.bin` (what boards install) and `weather32-full.bin` (a complete image to flash at address 0, for
+   example with a web flasher). It stops if the tag doesn't match `FW_VERSION`.
+
+Boards offer any release whose version is higher than their own. Whoever can publish releases here can update every
+board that installs them, so treat a release like shipping it.
+
 ## USB serial commands (115200)
 
 | Command | What it does |
@@ -154,6 +181,7 @@ chime. The `X` serial command puts it back to these.
 | `Z` | Demo mode and the settings page, without the touch at power-up |
 | `J<network><tab><password>` | Save the Wi-Fi and restart |
 | `X` | Forget all settings and restart, as a new board |
+| `U<url>` | Install firmware from that address (http or https), for testing updates |
 | `S` | Send a screenshot (`tools/screenshot.py out.png`) |
 
 The frame rate and where the time goes are printed every 10 seconds (`fps: ...`).
