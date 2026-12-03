@@ -33,7 +33,7 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**, in a 3
 - **Touch:** tap to step through three volumes; hold for a second to turn the sound off or on. The speaker in the top bar
   shows which (an ✕ when off). Kept over a restart
 - **Demo mode and settings:** hold a finger on the screen for 3 seconds, starting within 5 seconds of plugging it in
-  (or start a new board, which has no Wi-Fi saved) and it steps through the weather and times of day, 8 seconds each, and opens its settings page: join the
+  (or start a new board, which has no Wi-Fi saved) and it steps through the weather and times of day, 8 seconds each (or holds one, picked on the settings page), and opens its settings page: join the
   board's own Wi-Fi network `weather32` (no password) and the page opens, or go to http://192.168.4.1. The top bar says
   so in turn with DEMO MODE. Plug it in again without touching it to leave. Start the hold after it powers up: a finger
   already on the screen as it's plugged in isn't seen (the touch controller takes it as the empty screen)
@@ -80,6 +80,12 @@ While it's in demo mode the board also stays on your home Wi-Fi (if one is saved
 the page can be reached on the board's home network address too.
 
 ### What's on it
+
+**Show**
+- What the screen shows while in demo mode: **All** (each condition in turn, 8 seconds each, as it starts), or one
+  of the 16 conditions held on screen, such as Thunderstorm, night or Fog, day, to look at it (and listen to it)
+  for as long as you like. It changes straight away, with no Save needed, and isn't kept: demo mode always starts
+  with All.
 
 **Wi-Fi**
 - The saved network's name, and whether a password is saved.

@@ -56,6 +56,12 @@ footer .in{max-width:560px;margin:0 auto;display:flex;gap:10px;align-items:cente
 </style></head><body><main>
 <h1>weather32</h1><p class="sub">Settings are kept on the board. Power it off and on again to leave demo mode.</p>
 
+<section><h2>Show</h2>
+<label for="demoPick">What the screen shows in demo mode</label>
+<select id="demoPick"><option value="-1">All (a new one every 8 seconds)</option></select>
+<p class="muted">Takes effect straight away. Not saved: demo mode always starts with all of them.</p>
+</section>
+
 <section><h2>Wi-Fi</h2>
 <div id="wifiNow" class="muted"></div>
 <div class="row" style="margin-top:10px"><button class="btn ghost" id="scanBtn" type="button">Find networks</button></div>
@@ -178,6 +184,9 @@ async function fw(check){
   clearTimeout(fwPoll);if(r.state=='checking'||r.state=='installing'||check)fwPoll=setTimeout(()=>fw(false),r.state=='checking'||check?800:1000)}
 $('fwCheck').onclick=()=>fw(true);
 $('fwInstall').onclick=async()=>{$('fwInstall').hidden=true;await fetch('/api/update',{method:'POST'});fw(false)};
+(async()=>{const r=await(await fetch('/api/demo')).json();
+  r.list.forEach((n,i)=>$('demoPick').add(new Option((i+1)+'. '+n,i)));$('demoPick').value=r.pick})();
+$('demoPick').onchange=()=>fetch('/api/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pick:+$('demoPick').value})});
 load();fw(true);
 </script></body></html>)HTML";
 
@@ -426,6 +435,27 @@ void handleUpdatePost() {
   server.send(200, "text/plain", "ok");
 }
 
+// the conditions demo mode shows (DEMO[] in weather32.ino): all in turn, or just one
+void handleDemoGet() {
+  static const char *TOD[3] = {"night", "day", "dusk"};
+  JsonDocument d;
+  d["pick"] = demoPick;
+  JsonArray a = d["list"].to<JsonArray>();
+  for (int i = 0; i < N_DEMO; i++) a.add(String(describe(DEMO[i][0])) + ", " + TOD[DEMO[i][1]]);
+  sendJson(200, d);
+}
+
+void handleDemoPost() {
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("plain")) || !in["pick"].is<int>()) {
+    server.send(400, "text/plain", "bad request");
+    return;
+  }
+  int p = in["pick"];
+  demoPick = p >= 0 && p < N_DEMO ? p : -1;
+  server.send(200, "text/plain", "ok");
+}
+
 void handleOther() {  // any other address (phones checking for a captive portal): the page
   server.sendHeader("Location", String("http://") + PORTAL_IP.toString() + "/", true);
   server.send(302, "text/plain", "");
@@ -449,6 +479,8 @@ void begin() {
   server.on("/api/places", HTTP_GET, handlePlaces);
   server.on("/api/update", HTTP_GET, handleUpdateGet);
   server.on("/api/update", HTTP_POST, handleUpdatePost);
+  server.on("/api/demo", HTTP_GET, handleDemoGet);
+  server.on("/api/demo", HTTP_POST, handleDemoPost);
   server.on("/api/restart", HTTP_POST, [] {
     server.send(200, "text/plain", "ok");
     delay(300);

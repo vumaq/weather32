@@ -309,6 +309,7 @@ int previewCode = -2;  // -2 = off
 int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
 // demo mode: started by a finger on the screen at power-up; cycles through the weather and times of day
 bool demoMode = false, ignoreTouch = false;
+volatile int demoPick = -1;  // -1 cycles through them all; otherwise the one DEMO[] step to show (settings page)
 const uint32_t DEMO_STEP_MS = 8000;
 const uint32_t DEMO_WINDOW_MS = 5000;  // after power-up: a hold that starts by then...
 const uint32_t DEMO_HOLD_MS = 3000;    // ...and lasts this long starts demo mode
@@ -316,6 +317,7 @@ const int8_t DEMO[][2] = {  // weather code, time of day (0 night, 1 day, 2 dusk
     {0, 1},  {0, 2},  {0, 0},  {2, 1},  {2, 0},  {3, 1},  {45, 1}, {45, 0},
     {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1},
 };
+const int N_DEMO = sizeof DEMO / sizeof DEMO[0];
 
 // The night we care about: the one we're in (midnight-7am) or the coming one (10pm-7am).
 void overnightWindow(time_t now, time_t &start, time_t &end, int &endYear, int &endYday) {
@@ -2138,12 +2140,16 @@ void loop() {
   if (demoMode) {  // next condition every few seconds
     static uint32_t stepAt = 0;
     static int step = -1;
-    if (step < 0 || millis() - stepAt >= DEMO_STEP_MS) {
-      step = (step + 1) % (int)(sizeof DEMO / sizeof DEMO[0]);
+    int pick = demoPick;
+    if (pick >= 0) {  // one chosen on the settings page
+      step = pick;
       stepAt = millis();
-      previewCode = DEMO[step][0];
-      previewDay = DEMO[step][1];
+    } else if (step < 0 || millis() - stepAt >= DEMO_STEP_MS) {
+      step = (step + 1) % N_DEMO;
+      stepAt = millis();
     }
+    previewCode = DEMO[step][0];
+    previewDay = DEMO[step][1];
   }
 
   uint32_t t0 = micros();
