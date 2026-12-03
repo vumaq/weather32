@@ -1082,7 +1082,7 @@ void spawn(Particle &p, bool anywhere) {
     case K_STORM:
     case K_DRIZZLE: {
       bool dz = fxKind == K_DRIZZLE;
-      const float speed[3] = {7, 11, 16}, len[3] = {10, 18, 30};
+      const float speed[3] = {8.5f, 13, 19}, len[3] = {13, 23, 38};
       const uint8_t al[3] = {60, 110, 170};
       p.vy = speed[p.layer] * frand(0.85f, 1.15f) * (dz ? 0.6f : 1);
       p.vx = 0;  // straight down
@@ -2021,10 +2021,11 @@ void pollSerial() {
       } else if (line == "B") {
         audio::chimeReq++;
         USBSerial.println("chime");
-      } else if (line == "K") {
+      } else if (line.length() && line[0] == 'K') {  // K: a close strike; K<n>: thunder clip n
         audio::thunderNear = 1;
+        if (line.length() > 1) audio::thunderPick = line.substring(1).toInt();
         audio::thunderReq++;
-        USBSerial.println("thunder");
+        USBSerial.printf("thunder %s\n", line.c_str() + 1);
       } else if (line.length() > 1 && line[0] == 'V') {
         if (audio::ok) audio::setVolume(line.substring(1).toInt());
         USBSerial.printf("volume %d\n", (int)line.substring(1).toInt());

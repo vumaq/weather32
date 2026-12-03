@@ -22,7 +22,8 @@ https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-
   forecast, or what went wrong), over a cycle of the weather effects; the Wi-Fi bars fill in turn while connecting, or show
   a red ✕ if the network isn't found or won't take the password
 - **Sound** through the board's speaker: recorded rain, blended from light to heavy to match the forecast, and recorded
-  thunder in storms (a different strike each time, with the screen flashing on its clap); a gusting wind when it's windy,
+  thunder in storms (close strikes with a crack, distant ones deeper; the rain steps back while it rolls, and the screen
+  flashes on its clap); a soft gusting whoosh when it's windy,
   and an optional hourly chime. Silent overnight while the screen is dimmed, unless set to keep playing
 - **Top bar:** weekday and time on the left, the volume and Wi-Fi bars on the right; landscape layout
 - [Meteocons](https://github.com/basmilius/weather-icons) icons and the [Inter](https://rsms.me/inter/) typeface, anti-aliased
@@ -176,7 +177,8 @@ board that installs them, so treat a release like shipping it.
 | `N` / `D` / `E` / `A` | Preview night / day / evening (dusk) / automatic |
 | `L<n>` / `L` | Preview the loading screen message n (0 Wi-Fi, 1 network not found, 2 couldn't join, 3 time, 4 forecast, 5 forecast failed) / back to normal |
 | `M` | Toggle the overnight dim black-and-white mode |
-| `B` / `K` / `C` | Play the hourly chime / a thunder rumble / the demo mode chime |
+| `B` / `K` / `C` | Play the hourly chime / a close thunder strike / the demo mode chime |
+| `K<n>` | Play thunder clip n (0-4) |
 | `V<0-100>` | Set the volume until the next restart |
 | `Z` | Demo mode and the settings page, without the touch at power-up |
 | `J<network><tab><password>` | Save the Wi-Fi and restart |
@@ -196,5 +198,6 @@ Weather icons: [Meteocons](https://github.com/basmilius/weather-icons) v2.0.0 by
 License 1.1 (`assets/LICENSE-inter.txt`). Pin definitions from Waveshare's examples.
 
 Sounds (public domain, CC0; cut and compressed by `tools/make_sounds.py`): "rain long thunder" by WuxiaScrub and
-"rain loopable" by Ylmir, both on [OpenGameArt](https://opengameart.org/content/rain-loopable), and "Rain and Thunder"
-by [CluckFox](https://cluckfox.itch.io/rain-and-thunder).
+"rain loopable" by Ylmir, both on [OpenGameArt](https://opengameart.org/content/rain-loopable), and
+"Thunderstorm after hot summer day" by stephan on
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Thunderstorm_after_hot_summer_day_17_minutes_02_of_04.ogg).

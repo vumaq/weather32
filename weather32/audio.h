@@ -75,6 +75,7 @@ volatile float wantWind = 0;    // 0..1
 volatile bool quiet = true;     // everything fades out (night, loading screen, sound off)
 volatile int thunderReq = 0;    // bumped for each lightning flash
 volatile float thunderNear = 1; // with it: 1 overhead .. 0 far away
+volatile int thunderPick = -1;  // with it: play this clip (serial K<n>), else one to suit
 volatile int chimeReq = 0;      // bumped for each chime
 volatile int blipReq = 0;       // bumped for a short note (volume changed, sound on)
 volatile int demoReq = 0;       // bumped for the demo mode chime (a rising arpeggio)
@@ -83,7 +84,8 @@ volatile int flashReq = 0;
 volatile uint32_t flashAt = 0;
 volatile float flashNear = 1;
 const uint32_t LATENCY_MS = 70;
-const float RAIN_GAIN = 0.5f;  // rain against the thunder and chime: a background, not the main thing  // from working out a sample to hearing it (the DMA buffers)
+const float RAIN_GAIN = 0.5f;
+const float WIND_GAIN = 1.3f;  // the whoosh, at full wind  // rain against the thunder and chime: a background, not the main thing  // from working out a sample to hearing it (the DMA buffers)
 
 // ---- synthesis ------------------------------------------------------------------------------
 uint32_t rng = 0x9E3779B9;
@@ -211,7 +213,11 @@ void task(void *) {
   uint32_t arpT = 0;  // samples since it started
   float rain = 0, wind = 0, master = 0;  // smoothed levels
   float rainG[N_RAIN] = {0};
-  float wLow = 0, wBand = 0, wFreq = 500, wFreqTo = 500, gust = 1, gustTo = 1;  // wind filter
+  // wind: a soft whoosh, pink noise through a wide low band that rises a little in each gust; the hiss
+  // above it filtered off. Gusts come and go over seconds
+  float gust = 1, gustTo = 1;
+  float duck = 1;  // rain level while thunder plays
+  float pk0 = 0, pk1 = 0, pk2 = 0, wLow = 0, wBand = 0, wOut = 0;
   bool paOn = true;
   uint32_t silentBlocks = 0;
   for (int i = 0; i < N_RAIN; i++) rainP[i].start(&RAIN_LOOPS[i], 1.0f, true);
@@ -221,14 +227,21 @@ void task(void *) {
     rain += (wantRain - rain) * k;
     wind += (wantWind - wind) * k;
     master += ((quiet ? 0.0f : 1.0f) - master) * k;
-    if (rnd() < 0.01f) wFreqTo = 300 + rnd() * 600;
-    if (rnd() < 0.02f) gustTo = 0.45f + rnd() * 0.8f;
+    if (rnd() < 0.004f) gustTo = 0.4f + rnd() * 0.85f;  // a new gust about every 3 s
+    gust += (gustTo - gust) * k * 0.6f;
+    const float windGain = wind * gust * WIND_GAIN * master;
+    const float wF = 2 * sinf(PI * (260 + 240 * (gust - 0.4f)) / RATE);  // band centre 260-460 Hz
+    const float wLp = 1 - expf(-2 * PI * 1200 / RATE);                   // no hiss above ~1.2 kHz
     // rain: the recordings, light to heavy, each loudest at its own level, blended between
+    // the rain steps back a little while thunder rolls, so the thunder stands out
+    bool rolling = false;
+    for (auto &h : th) rolling |= h.on;
+    duck += ((rolling ? 0.6f : 1.0f) - duck) * (rolling ? 0.3f : 0.03f);
     for (int i = 0; i < N_RAIN; i++) {
       float at = 0.2f + 0.25f * i;
       float g = max(0.0f, 1 - fabsf(rain - at) / 0.25f) * min(1.0f, rain / 0.15f) * (0.45f + 0.55f * rain) *
                 RAIN_GAIN;
-      rainP[i].gain = g * master;
+      rainP[i].gain = g * master * duck;
     }
     if (thunderReq != thunderSeen) {
       thunderSeen = thunderReq;
@@ -245,10 +258,12 @@ void task(void *) {
             if (THUNDER[k].sharp == wantSharp && (k != lastClip || tries > 30)) c = k;
           }
           if (c < 0) c = (int)(rnd() * N_THUNDER) % N_THUNDER;  // none of that kind
+          if (thunderPick >= 0 && thunderPick < N_THUNDER) c = thunderPick, thunderPick = -1;
           lastClip = c;
-          h.start(&THUNDER[c], 0.85f + rnd() * 0.3f, false);  // a little slower or faster: deeper or brighter
+          // further off: slower and deeper (and a little different every time)
+          h.start(&THUNDER[c], (0.72f + 0.33f * near) * (0.94f + rnd() * 0.12f), false);
           h.wait = 0;
-          h.gain = 0.45f + 0.55f * near;
+          h.gain = 0.75f + 0.25f * near;  // even a distant one clearly heard with its flash
           h.near = near;
           h.flashed = false;  // the screen flashes when it reaches its clap
           break;
@@ -291,15 +306,17 @@ void task(void *) {
       for (auto &p : rainP)
         if (p.gain > 0.001f) l += p.tick();
       for (auto &h : th) l += h.tick() * master;
-      // wind: brown-ish noise through a slowly wandering band-pass, rising and falling in gusts
-      if (wind > 0.002f && master > 0.002f) {
-        wFreq += (wFreqTo - wFreq) * 0.00005f;
-        gust += (gustTo - gust) * 0.00003f;
-        float f = 2 * sinf(PI * wFreq / RATE);
-        float hi = noise() - wLow - 1.2f * wBand;  // state-variable filter, Q about 0.8
-        wBand += f * hi;
-        wLow += f * wBand;
-        l += wBand * wind * gust * 0.5f * master;
+      if (windGain > 0.001f) {
+        float w = noise();
+        pk0 = 0.99765f * pk0 + w * 0.0990460f;  // pink (Paul Kellet's economy filter)
+        pk1 = 0.96300f * pk1 + w * 0.2965164f;
+        pk2 = 0.57000f * pk2 + w * 1.0526913f;
+        float pink = (pk0 + pk1 + pk2 + w * 0.1848f) * 0.2f;
+        float hi = pink - wLow - 1.4f * wBand;  // state-variable band-pass, wide (Q about 0.7)
+        wBand += wF * hi;
+        wLow += wF * wBand;
+        wOut += (wBand - wOut) * wLp;
+        l += wOut * windGain;
       }
       // chime: second note after the first
       if (bell2 >= 0 && bell2-- == 0) {
