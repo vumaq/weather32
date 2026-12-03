@@ -119,7 +119,7 @@
 <p class="hint">On the board: tap the screen for the next volume, hold it for a second to turn sound off or on.</p></div>
 <div class="border-t border-line pt-5">
 <div class="mb-3"><div class="font-medium">Listen</div><div class="text-sm text-dim">Each sound plays on the board's speaker, at the saved volume, even with sound off. Tap it again to stop it.</div></div>
-<div id="sounds" class="grid gap-2 sm:grid-cols-2"></div>
+<div id="sounds" class="grid gap-5 md:grid-cols-3"></div>
 </div>
 </div></section>
 
@@ -223,19 +223,22 @@ $('demoPick').onchange=()=>fetch('/api/demo',{method:'POST',headers:{'Content-Ty
 // the sounds: play one on the board
 let sndList=[],sndPoll=null;
 function sndShow(playing){
-  [...$('sounds').children].forEach((b,i)=>{const on=i==playing;b.setAttribute('aria-pressed',on);b.querySelector('.ic').innerHTML=on?ICON_STOP:ICON_PLAY});
+  $('sounds').querySelectorAll('button').forEach((b,i)=>{const on=i==playing;b.setAttribute('aria-pressed',on);b.querySelector('.ic').innerHTML=on?ICON_STOP:ICON_PLAY});
   clearTimeout(sndPoll);if(playing>=0)sndPoll=setTimeout(sndGet,1000)}
 async function sndGet(){const r=await(await fetch('/api/sounds')).json();sndShow(r.playing)}
 async function sndPost(b){const r=await fetch('/api/sounds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   if(!r.ok){note(await r.text(),'bad');return}sndGet()}
 const ICON_PLAY='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><path d="M6 4.5v11l9-5.5z"/></svg>',
   ICON_STOP='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><rect x="5" y="5" width="10" height="10" rx="1.5"/></svg>';
-(async()=>{const r=await(await fetch('/api/sounds')).json();sndList=r.list;
+(async()=>{const r=await(await fetch('/api/sounds')).json();sndList=r.list;const groups={};
   r.list.forEach((s,i)=>{const b=document.createElement('button');b.type='button';
+    let g=groups[s.group];if(!g){const box=document.createElement('div');
+      box.innerHTML='<div class="mb-2 text-xs font-semibold tracking-wide text-dim uppercase">'+esc(s.group)+'</div><div class="grid gap-2"></div>';
+      $('sounds').append(box);g=groups[s.group]=box.lastChild}
     b.className='group flex items-center gap-3 rounded-lg border border-line bg-field px-3 py-2.5 text-left transition hover:border-[#2b3b58] hover:bg-raised aria-pressed:border-acc/60 aria-pressed:bg-acc/10';
     b.innerHTML='<span class="ic grid size-8 shrink-0 place-items-center rounded-full bg-raised text-acc transition group-aria-pressed:bg-acc group-aria-pressed:text-ink"></span>'+
       '<span class="min-w-0 flex-1 truncate text-sm font-medium">'+esc(s.name)+'</span><span class="text-xs text-dim tabular-nums">'+s.secs.toFixed(1)+' s</span>';
-    b.onclick=()=>sndPost(b.getAttribute('aria-pressed')=='true'?{stop:true}:{play:i});$('sounds').append(b)});
+    b.onclick=()=>sndPost(b.getAttribute('aria-pressed')=='true'?{stop:true}:{play:i});g.append(b)});
   sndShow(r.playing)})();
 // the section being read is marked in the list of sections: the last one whose top is in the upper third
 const links=[...document.querySelectorAll('.nav-link')];

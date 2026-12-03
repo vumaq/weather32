@@ -306,6 +306,7 @@ SemaphoreHandle_t weatherLock;
 volatile bool wifiUp = false;
 volatile int wifiRssi = 0;
 int previewCode = -2;  // -2 = off
+const int CODE_BLANK = -3;  // previewCode: the screen before the first forecast (the sky and the top bar only)
 int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
 // demo mode: started by a finger on the screen at power-up; cycles through the weather and times of day
 bool demoMode = false, ignoreTouch = false;
@@ -316,7 +317,7 @@ const uint32_t DEMO_HOLD_MS = 3000;    // ...and lasts this long starts demo mod
 volatile uint32_t demoHoldSince = 0;    // while that hold goes on: when it started (the screen dims as it does)
 const int8_t DEMO[][2] = {  // weather code, time of day (0 night, 1 day, 2 dusk)
     {0, 1},  {0, 2},  {0, 0},  {2, 1},  {2, 0},  {3, 1},  {45, 1}, {45, 0},
-    {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1},
+    {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1}, {CODE_BLANK, 1},
 };
 const int N_DEMO = sizeof DEMO / sizeof DEMO[0];
 
@@ -1417,6 +1418,10 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
   // left: icon with the conditions and the next change under it; right: the temperature
   // until the first forecast arrives only the top bar is shown, over the cycling effects
   bool preview = previewCode != -2;
+  if (previewCode == CODE_BLANK) {  // demo mode's "None": just the sky, as before anything has loaded
+    fgMode = false;
+    return;
+  }
   if (!w.ok && !preview) {  // loading: say what it's doing, in the middle
     char l1[40], l2[48];
     const char *a = "", *b = "";
@@ -1656,14 +1661,15 @@ void drawScreen() {
   if (previewLoad >= 0) w.ok = false;  // loading screen preview
   // no forecast yet: cycle through the effects (clear, partly cloudy, cloudy, fog, drizzle, rain, snow, storm)
   static const int CYCLE[] = {0, 2, 3, 45, 53, 63, 75, 95};
-  bool loading = !w.ok && previewCode == -2;
-  int code = previewCode != -2 ? previewCode : w.ok ? w.code : CYCLE[(millis() / 6000) % 8];
+  const bool blank = previewCode == CODE_BLANK;
+  bool loading = (!w.ok && previewCode == -2) || blank;
+  int code = blank ? CYCLE[0] : previewCode != -2 ? previewCode : w.ok ? w.code : CYCLE[(millis() / 6000) % 8];
   int phase = previewDay >= 0       ? previewDay
               : w.ok                ? dayPhase(w, now)
               : !timeValid()        ? 1
               : lt.tm_hour >= NIGHT_END && lt.tm_hour < 20 ? 1 : 0;
   bool day = phase != 0, dusk = phase == 2;
-  if (previewCode != -2) previewSample(w, lt, code, phase);
+  if (previewCode != -2 && !blank) previewSample(w, lt, code, phase);
   Kind kind = kindOf(code);
   setWind(w);
   fxDusk = dusk;
@@ -1876,13 +1882,21 @@ float dimLevel() {
              nightLevel(now, atHour(lt, cfg.dimStart, 0), atHour(lt, cfg.dimEnd, 1)));
 }
 
+// The FT3168 now and then doesn't answer for a read or two (about 50 ms): a finger held on it then would
+// count as lifted, ending a hold. So a read it doesn't answer keeps the last answer, for up to 300 ms.
+// (The CST820 doesn't answer while asleep, which it only does when untouched.)
 bool touched() {  // FT3168 and CST820 both report the number of touch points in register 0x02
+  static bool last = false;
+  static uint32_t answeredAt = 0;
   if (!touchAddr) return false;
   Wire.beginTransmission(touchAddr);
   Wire.write(0x02);
-  if (Wire.endTransmission(false) != 0) return false;  // CST820 doesn't answer while asleep
-  if (Wire.requestFrom(touchAddr, (uint8_t)1) != 1) return false;
-  return (Wire.read() & 0x0F) > 0;
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(touchAddr, (uint8_t)1) != 1)
+    return last && millis() - answeredAt < 300;
+  answeredAt = millis();
+  uint8_t n = Wire.read() & 0x0F;
+  last = n > 0 && n <= 2;  // it tracks up to 2 fingers: anything more is a bad read
+  return last;
 }
 
 // sound on or off, and one of three volumes: a hold and a tap on the screen (or the settings page)
@@ -1945,9 +1959,11 @@ void pollTouch() {
 
 void updateMode() {
   static uint32_t at = 0;
+  static bool first = true;
   static float d = 0;
-  if (millis() - at >= 1000 || !at) {  // once a second is plenty for a 30 minute fade
-    at = millis() | 1;
+  if (first || millis() - at >= 1000) {  // once a second is plenty for a 30 minute fade
+    first = false;
+    at = millis();
     d = dimLevel();
   }
   float level = (long)(millis() - wakeUntil) < 0 || demoMode ? 0 : d;  // a touch wakes it fully
@@ -1967,7 +1983,7 @@ void updateMode() {
   // then at full brightness
   uint32_t since = demoHoldSince;
   if (demoMode) b = 255;
-  else if (since) b = max(1, (int)lroundf(b * (1 - 0.8f * min(1.0f, (float)(millis() - since) / DEMO_HOLD_MS))));
+  else if (since) b = max(1, (int)lroundf(b * (1 - 0.8f * min(1.0f, (float)max(0L, (long)(millis() - since)) / DEMO_HOLD_MS))));
   wantBrightness = b;
 }
 
@@ -2146,26 +2162,27 @@ void loop() {
   // a finger put on the screen in the first few seconds after power-up: demo mode. (One already there
   // as it powers up isn't seen: the touch chip takes it as the untouched screen when it calibrates.)
   // demo mode: a 3 s hold starting in the first 5 s (the touches of that hold don't change the sound)
-  static bool demoChecked = false;
-  static uint32_t demoHold = 0;
+  static bool demoChecked = false, demoHolding = false;
+  static uint32_t demoHold = 0;  // when the hold started
   if (!demoChecked) {
     if (touched()) {
-      if (!demoHold && millis() <= DEMO_WINDOW_MS) {
-        demoHold = millis() | 1;
+      if (!demoHolding && millis() <= DEMO_WINDOW_MS) {
+        demoHolding = true;
+        demoHold = millis();
         USBSerial.printf("demo hold: finger down at %lu ms\n", (unsigned long)millis());
       }
-      if (demoHold) ignoreTouch = true;  // until it lifts
-      if (demoHold && millis() - demoHold >= DEMO_HOLD_MS) {
+      if (demoHolding) ignoreTouch = true;  // until it lifts
+      if (demoHolding && millis() - demoHold >= DEMO_HOLD_MS) {
         demoMode = true;
-        audio::demoReq++;  // a rising chime, even with sound off: it says the hold worked
+        if (cfg.sound) audio::demoReq++;  // a rising chime (not with sound off): it says the hold worked
         USBSerial.println("demo mode");
       }
     } else {
-      if (demoHold) USBSerial.printf("demo hold: let go after %lu ms\n", (unsigned long)(millis() - demoHold));
-      demoHold = 0;  // let go too soon
+      if (demoHolding) USBSerial.printf("demo hold: let go after %lu ms\n", (unsigned long)(millis() - demoHold));
+      demoHolding = false;  // let go too soon
     }
-    demoHoldSince = demoMode ? 0 : demoHold;
-    if (demoMode || (!demoHold && millis() > DEMO_WINDOW_MS)) demoChecked = true;  // (already on with no Wi-Fi saved)
+    demoHoldSince = demoHolding && !demoMode ? demoHold | 1 : 0;  // (| 1: never 0, which means no hold)
+    if (demoMode || (!demoHolding && millis() > DEMO_WINDOW_MS)) demoChecked = true;  // (already on with no Wi-Fi saved)
   }
   pollTouch();
   saveIfDue();

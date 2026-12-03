@@ -66,7 +66,8 @@ compiling in and settings survive a restart and new firmware.
 ### Opening the settings page
 
 1. Put the board in demo mode: plug it in, then within 5 seconds put a finger on the screen and hold it there for
-   3 seconds, until it chimes and DEMO MODE shows. Start the hold after it powers
+   3 seconds. The screen dims as you hold, then goes to full brightness, DEMO MODE shows and it chimes (unless the
+   sound is off). Start the hold after it powers
    up, not before: holding a finger on the screen while plugging it in doesn't work, because the touch controller takes
    whatever it feels at power-up as the empty screen and ignores it. A board with no Wi-Fi saved (a new one, or after
    the `X` serial command) starts in demo mode by itself.

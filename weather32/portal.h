@@ -285,7 +285,9 @@ void handleDemoGet() {
   JsonDocument d;
   d["pick"] = demoPick;
   JsonArray a = d["list"].to<JsonArray>();
-  for (int i = 0; i < N_DEMO; i++) a.add(String(describe(DEMO[i][0])) + ", " + TOD[DEMO[i][1]]);
+  for (int i = 0; i < N_DEMO; i++)
+    a.add(DEMO[i][0] == CODE_BLANK ? String("None (the screen before the forecast loads)")
+                                   : String(describe(DEMO[i][0])) + ", " + TOD[DEMO[i][1]]);
   sendJson(200, d);
 }
 
@@ -312,6 +314,7 @@ void handleSoundsGet() {
     JsonObject o = a.add<JsonObject>();
     o["name"] = name;
     o["secs"] = roundf(secs * 10) / 10;
+    o["group"] = i <= N_RAIN ? "Rain and wind" : i <= N_RAIN + N_THUNDER ? "Thunder" : "Tones";
   }
   sendJson(200, d);
 }
