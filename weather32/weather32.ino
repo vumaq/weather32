@@ -2006,6 +2006,9 @@ void pollSerial() {
         USBSerial.flush();
         delay(200);
         ESP.restart();
+      } else if (line == "C") {
+        audio::demoReq++;
+        USBSerial.println("demo chime");
       } else if (line == "B") {
         audio::chimeReq++;
         USBSerial.println("chime");
@@ -2108,7 +2111,7 @@ void loop() {
       if (demoHold) ignoreTouch = true;  // until it lifts
       if (demoHold && millis() - demoHold >= DEMO_HOLD_MS) {
         demoMode = true;
-        if (cfg.sound) audio::blipReq++;
+        if (cfg.sound) audio::demoReq++;  // a rising chime
         USBSerial.println("demo mode");
       }
     } else {

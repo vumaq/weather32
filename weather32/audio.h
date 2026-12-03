@@ -77,6 +77,7 @@ volatile int thunderReq = 0;    // bumped for each lightning flash
 volatile float thunderNear = 1; // with it: 1 overhead .. 0 far away
 volatile int chimeReq = 0;      // bumped for each chime
 volatile int blipReq = 0;       // bumped for a short note (volume changed, sound on)
+volatile int demoReq = 0;       // bumped for the demo mode chime (a rising arpeggio)
 // back to the screen: flash when the thunder's clap is heard (flashReq bumped; flash at flashAt)
 volatile int flashReq = 0;
 volatile uint32_t flashAt = 0;
@@ -201,6 +202,13 @@ void task(void *) {
   static Player rainP[N_RAIN], th[2];
   int chimeSeen = chimeReq, thunderSeen = thunderReq, blipSeen = blipReq, bell2 = -1, lastClip = -1;
   static Res blip, blip2;
+  // demo chime: C6 E6 G6 C7 rising, then a soft high E7 to finish; each a bell with a quieter partial
+  static const float ARP_HZ[5] = {1046.5f, 1318.5f, 1568.0f, 2093.0f, 2637.0f};
+  static const float ARP_AT[5] = {0, 0.11f, 0.22f, 0.33f, 0.52f};   // seconds after the start
+  static const float ARP_AMP[5] = {0.10f, 0.10f, 0.11f, 0.13f, 0.05f};
+  static Res arp[10];
+  int demoSeen = demoReq, arpNext = 5;
+  uint32_t arpT = 0;  // samples since it started
   float rain = 0, wind = 0, master = 0;  // smoothed levels
   float rainG[N_RAIN] = {0};
   float wLow = 0, wBand = 0, wFreq = 500, wFreqTo = 500, gust = 1, gustTo = 1;  // wind filter
@@ -263,10 +271,17 @@ void task(void *) {
       bells[1].strike(1318.5f * 2.76f, 0.5f, 0.05f);
       bells[2].strike(1318.5f * 5.4f, 0.2f, 0.02f);
     }
+    if (demoReq != demoSeen) {
+      demoSeen = demoReq;
+      arpNext = 0;
+      arpT = 0;
+    }
+    for (auto &a : arp) a.check();
     for (auto &bl : bells) bl.check();
     blip.check();
     blip2.check();
-    bool any = master > 0.002f || blip.live;
+    bool any = master > 0.002f || blip.live || arpNext < 5;
+    for (auto &a : arp) any |= a.live;
     for (auto &h : th) any |= h.on;
     any |= bell2 >= 0;
     for (auto &bl : bells) any |= bl.live;
@@ -296,6 +311,13 @@ void task(void *) {
       for (auto &bl : bells) b += bl.tick();
       l += b * master;
       l += blip.tick() + blip2.tick();  // heard even when the rest is quiet: it's the answer to a tap
+      if (arpNext < 5 && arpT++ >= (uint32_t)(ARP_AT[arpNext] * RATE)) {
+        float f = ARP_HZ[arpNext], a = ARP_AMP[arpNext];
+        arp[arpNext * 2].strike(f, arpNext == 3 ? 1.4f : 0.9f, a);
+        arp[arpNext * 2 + 1].strike(f * 2.0f, 0.25f, a * 0.3f);  // an octave up, brief: a glassy edge
+        arpNext++;
+      }
+      for (auto &a : arp) l += a.tick();
       // soft clip
       l = l > 1 ? 1 : l < -1 ? -1 : l * (1.5f - 0.5f * l * l);
       r = l;  // one speaker

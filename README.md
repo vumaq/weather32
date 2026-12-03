@@ -51,7 +51,7 @@ compiling in and settings survive a restart and new firmware.
 ### Opening the settings page
 
 1. Put the board in demo mode: plug it in, then within 5 seconds put a finger on the screen and hold it there for
-   3 seconds, until it beeps and DEMO MODE shows (with sound off there's no beep). Start the hold after it powers
+   3 seconds, until it chimes and DEMO MODE shows (with sound off there's no chime). Start the hold after it powers
    up, not before: holding a finger on the screen while plugging it in doesn't work, because the touch controller takes
    whatever it feels at power-up as the empty screen and ignores it. A board with no Wi-Fi saved (a new one, or after
    the `X` serial command) starts in demo mode by itself.
@@ -149,7 +149,7 @@ chime. The `X` serial command puts it back to these.
 | `N` / `D` / `E` / `A` | Preview night / day / evening (dusk) / automatic |
 | `L<n>` / `L` | Preview the loading screen message n (0 Wi-Fi, 1 network not found, 2 couldn't join, 3 time, 4 forecast, 5 forecast failed) / back to normal |
 | `M` | Toggle the overnight dim black-and-white mode |
-| `B` / `K` | Play the chime / a thunder rumble |
+| `B` / `K` / `C` | Play the hourly chime / a thunder rumble / the demo mode chime |
 | `V<0-100>` | Set the volume until the next restart |
 | `Z` | Demo mode and the settings page, without the touch at power-up |
 | `J<network><tab><password>` | Save the Wi-Fi and restart |
