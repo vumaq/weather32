@@ -1,7 +1,7 @@
 # weather32
 
-Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**.
-https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-display-3d
+Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**, in a 3D-printed case
+([on Printables](https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-display-3d)).
 
 <table>
 <tr><td align="center"><img src="docs/screenshots/day-clear.png" width="220" alt="Clear · day"><br><sub>Clear · day</sub></td><td align="center"><img src="docs/screenshots/day-partly-cloudy.png" width="220" alt="Partly cloudy · day"><br><sub>Partly cloudy · day</sub></td><td align="center"><img src="docs/screenshots/day-overcast.png" width="220" alt="Overcast · day"><br><sub>Overcast · day</sub></td><td align="center"><img src="docs/screenshots/day-fog.png" width="220" alt="Fog · day"><br><sub>Fog · day</sub></td></tr>
@@ -43,6 +43,19 @@ https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-
 Weather comes from [Open-Meteo](https://open-meteo.com/) (no API key), refreshed every 15 minutes.
 Time comes from NTP and is kept in the board's PCF85063 RTC, so it's right after a restart even without Wi-Fi.
 Works on the original board (SH8601 panel, FT3168 touch) and the V2 board (CO5300, CST820); it detects which one at start-up.
+
+## What you need
+
+- **The board:** a Waveshare ESP32-S3-Touch-AMOLED-1.8, the original (SH8601 panel, FT3168 touch) or the V2 (CO5300,
+  CST820). It has everything weather32 uses on it: the 1.8" AMOLED touch screen, the speaker, and the real-time clock.
+- **A case:** the
+  [Waveshare ESP32-S3 1.8" AMOLED touch display case](https://www.printables.com/model/1355637-waveshare-esp32-s3-18inch-amoled-touch-display-3d)
+  on Printables is made for this board. Print it and fit the board as described on the model
+  page, which has the files, print settings and assembly notes.
+- **A USB-C cable and power supply** to run it (any phone charger), and a **2.4 GHz Wi-Fi network** (it can't use
+  5 GHz).
+- To set it up: a phone or laptop to open its settings page. To flash it the first time: a computer with a USB-C
+  cable (see Build and flash). After that it updates itself from its settings page.
 
 ## Settings
 
