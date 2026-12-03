@@ -30,7 +30,8 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**, in a 3
 - **Brightness:** full by day; at night it fades down over 30 minutes to a dim black and white, and fades back up so it's
   fully bright again by morning. By default the night is 11pm–5am; it can follow sunset and sunrise instead, or never dim
   (all set on the settings page). Touch the screen while it's dimmed to wake it fully for 2 minutes.
-- **Touch:** tap to step through three volumes; hold for a second to turn the sound off or on. The speaker in the top bar
+- **Touch:** tap to step through three volumes (a blip for each, a rising pair at the loudest); hold for a second to
+  turn the sound off or on (a falling pair when it goes off). The speaker in the top bar
   shows which (an ✕ when off). Kept over a restart
 - **Demo mode and settings:** hold a finger on the screen for 3 seconds, starting within 5 seconds of plugging it in
   (or start a new board, which has no Wi-Fi saved) and it steps through the weather and times of day, 8 seconds each (or holds one, picked on the settings page), and opens its settings page: join the
@@ -65,7 +66,7 @@ compiling in and settings survive a restart and new firmware.
 ### Opening the settings page
 
 1. Put the board in demo mode: plug it in, then within 5 seconds put a finger on the screen and hold it there for
-   3 seconds, until it chimes and DEMO MODE shows (with sound off there's no chime). Start the hold after it powers
+   3 seconds, until it chimes and DEMO MODE shows. Start the hold after it powers
    up, not before: holding a finger on the screen while plugging it in doesn't work, because the touch controller takes
    whatever it feels at power-up as the empty screen and ignores it. A board with no Wi-Fi saved (a new one, or after
    the `X` serial command) starts in demo mode by itself.
@@ -185,7 +186,7 @@ chime. The `X` serial command puts it back to these.
 | `M` | Toggle the overnight dim black-and-white mode |
 | `B` / `K` / `C` | Play the hourly chime / a close thunder strike / the demo mode chime |
 | `K<n>` | Play thunder clip n (0-4) |
-| `P<n>` / `P` | Play sound n of the settings page's list (0-12: rain light to heavy, wind, thunder 1-5, chimes, the volume blip) / stop |
+| `P<n>` / `P` | Play sound n of the settings page's list (0-14: rain light to heavy, wind, thunder 1-5, chimes, the volume tones) / stop |
 | `V<0-100>` | Set the volume until the next restart |
 | `Z` | Demo mode and the settings page, without the touch at power-up |
 | `J<network><tab><password>` | Save the Wi-Fi and restart |

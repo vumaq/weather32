@@ -5,6 +5,7 @@
 //             faster or slower, nearer or further
 //   wind    - synthesised: a whoosh that rises and falls with gusts, only when it's windy
 //   chime   - synthesised: two soft bell notes (on the hour, if turned on)
+//   tones   - synthesised: a blip for each volume, a rising pair at the loudest, a falling pair for sound off
 // Bells are resonators struck by an impulse: two multiplies a sample, no sinf.
 #pragma once
 #include <Wire.h>
@@ -79,6 +80,8 @@ volatile int thunderPick = -1;  // with it: play this clip (serial K<n>), else o
 volatile int chimeReq = 0;      // bumped for each chime
 volatile int blipReq = 0;       // bumped for a short note (volume changed, sound on)
 volatile int demoReq = 0;       // bumped for the demo mode chime (a rising arpeggio)
+volatile int maxReq = 0;        // bumped for the loudest-volume tone (a rising pair)
+volatile int muteReq = 0;       // bumped for the sound-off tone (a falling pair)
 volatile int stopReq = 0;       // bumped to cut short any thunder that's playing
 // back to the screen: flash when the thunder's clap is heard (flashReq bumped; flash at flashAt)
 volatile int flashReq = 0;
@@ -91,7 +94,7 @@ const float WIND_GAIN = 1.3f;  // the whoosh, at full wind  // rain against the 
 // ---- the settings page's list of sounds ------------------------------------------------------
 // Each plays on its own for a while, whatever the weather, the time and the settings (but at the volume set).
 // Rain and wind are continuous: the screen's loop holds them there (sampleRain, sampleWind) until sampleUntil.
-const int N_SAMPLES = N_RAIN + 1 + N_THUNDER + 3;
+const int N_SAMPLES = N_RAIN + 1 + N_THUNDER + 5;
 const float LOOP_SECS = 10;  // how long rain and wind are played for
 static const char *RAIN_NAMES[N_RAIN] = {"Light rain", "Rain", "Heavy rain", "Downpour"};
 volatile int sampleRain = -1;  // the rain loop being played, or -1
@@ -117,9 +120,15 @@ void sampleInfo(int i, String &name, float &secs) {
   } else if (i == 1) {
     name = "Demo mode chime";
     secs = 2.5f;
-  } else {
+  } else if (i == 2) {
     name = "Volume change";
     secs = 0.5f;
+  } else if (i == 3) {
+    name = "Loudest volume";
+    secs = 0.7f;
+  } else {
+    name = "Sound off";
+    secs = 0.7f;
   }
 }
 
@@ -148,7 +157,9 @@ void playSample(int i) {
     thunderReq++;
   } else if ((k -= N_THUNDER) == 0) chimeReq++;
   else if (k == 1) demoReq++;
-  else blipReq++;
+  else if (k == 2) blipReq++;
+  else if (k == 3) maxReq++;
+  else muteReq++;
 }
 
 // ---- synthesis ------------------------------------------------------------------------------
@@ -274,6 +285,10 @@ void task(void *) {
   static const float ARP_AMP[5] = {0.10f, 0.10f, 0.11f, 0.13f, 0.05f};
   static Res arp[10];
   int demoSeen = demoReq, arpNext = 5, stopSeen = stopReq;
+  // the loudest-volume and sound-off tones: a note, then a second one (toneHz2) toneNext samples later
+  static Res tone[4];
+  int maxSeen = maxReq, muteSeen = muteReq, toneNext = -1;
+  float toneHz2 = 0, toneAmp2 = 0, toneDecay2 = 0;
   uint32_t arpT = 0;  // samples since it started
   float rain = 0, wind = 0, master = 0;  // smoothed levels
   float rainG[N_RAIN] = {0};
@@ -349,6 +364,20 @@ void task(void *) {
       blip.strike(1567.98f, 0.12f, 0.2f);  // G6, short
       blip2.strike(1567.98f * 2.76f, 0.05f, 0.04f);
     }
+    if (maxReq != maxSeen) {  // G6 then up to C7, ringing a little: as loud as it goes
+      maxSeen = maxReq;
+      tone[0].strike(1567.98f, 0.12f, 0.2f);
+      tone[1].strike(1567.98f * 2.76f, 0.05f, 0.04f);
+      toneNext = (int)(0.09f * RATE);
+      toneHz2 = 2093.0f, toneAmp2 = 0.22f, toneDecay2 = 0.25f;
+    }
+    if (muteReq != muteSeen) {  // E6 down to A5, short and soft: off
+      muteSeen = muteReq;
+      tone[0].strike(1318.5f, 0.09f, 0.16f);
+      tone[1].strike(1318.5f * 2.76f, 0.04f, 0.03f);
+      toneNext = (int)(0.11f * RATE);
+      toneHz2 = 880.0f, toneAmp2 = 0.16f, toneDecay2 = 0.14f;
+    }
     if (chimeReq != chimeSeen) {
       chimeSeen = chimeReq;
       bell2 = (int)(0.38f * RATE);
@@ -365,7 +394,9 @@ void task(void *) {
     for (auto &bl : bells) bl.check();
     blip.check();
     blip2.check();
-    bool any = master > 0.002f || blip.live || arpNext < 5;
+    for (auto &t : tone) t.check();
+    bool any = master > 0.002f || blip.live || arpNext < 5 || toneNext >= 0;
+    for (auto &t : tone) any |= t.live;
     for (auto &a : arp) any |= a.live;
     for (auto &h : th) any |= h.on;
     any |= bell2 >= 0;
@@ -398,6 +429,11 @@ void task(void *) {
       for (auto &bl : bells) b += bl.tick();
       l += b * master;
       l += blip.tick() + blip2.tick();  // heard even when the rest is quiet: it's the answer to a tap
+      if (toneNext >= 0 && toneNext-- == 0) {
+        tone[2].strike(toneHz2, toneDecay2, toneAmp2);
+        tone[3].strike(toneHz2 * 2.76f, 0.05f, toneAmp2 * 0.2f);
+      }
+      for (auto &t : tone) l += t.tick();  // these too
       if (arpNext < 5 && arpT++ >= (uint32_t)(ARP_AT[arpNext] * RATE)) {
         float f = ARP_HZ[arpNext], a = ARP_AMP[arpNext];
         arp[arpNext * 2].strike(f, arpNext == 3 ? 1.4f : 0.9f, a);

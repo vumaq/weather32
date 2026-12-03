@@ -1886,10 +1886,18 @@ bool touched() {  // FT3168 and CST820 both report the number of touch points in
 
 // sound on or off, and one of three volumes: a hold and a tap on the screen (or the settings page)
 void setSound(bool on, int level) {
+  bool was = cfg.sound;
   cfg.sound = on;
   cfg.volume = constrain(level, 0, 2);
   if (audio::ok) audio::setVolume(VOLUME_LEVELS[cfg.volume]);
-  if (cfg.sound) audio::blipReq++;  // at the new volume
+  // a tone at the new volume: a blip, a rising pair at the loudest, a falling pair for off
+  if (!cfg.sound) {
+    if (was) audio::muteReq++;
+  } else if (cfg.volume == 2) {
+    audio::maxReq++;
+  } else {
+    audio::blipReq++;
+  }
   saveSoon(4000);  // kept once the tapping stops: writing to flash stalls the screen briefly
   USBSerial.printf("sound: %s, volume %d\n", cfg.sound ? "on" : "off", cfg.volume + 1);
 }
@@ -2138,7 +2146,7 @@ void loop() {
       if (demoHold) ignoreTouch = true;  // until it lifts
       if (demoHold && millis() - demoHold >= DEMO_HOLD_MS) {
         demoMode = true;
-        if (cfg.sound) audio::demoReq++;  // a rising chime
+        audio::demoReq++;  // a rising chime, even with sound off: it says the hold worked
         USBSerial.println("demo mode");
       }
     } else {
