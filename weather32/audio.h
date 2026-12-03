@@ -79,6 +79,7 @@ volatile int thunderPick = -1;  // with it: play this clip (serial K<n>), else o
 volatile int chimeReq = 0;      // bumped for each chime
 volatile int blipReq = 0;       // bumped for a short note (volume changed, sound on)
 volatile int demoReq = 0;       // bumped for the demo mode chime (a rising arpeggio)
+volatile int stopReq = 0;       // bumped to cut short any thunder that's playing
 // back to the screen: flash when the thunder's clap is heard (flashReq bumped; flash at flashAt)
 volatile int flashReq = 0;
 volatile uint32_t flashAt = 0;
@@ -86,6 +87,69 @@ volatile float flashNear = 1;
 const uint32_t LATENCY_MS = 70;
 const float RAIN_GAIN = 0.5f;
 const float WIND_GAIN = 1.3f;  // the whoosh, at full wind  // rain against the thunder and chime: a background, not the main thing  // from working out a sample to hearing it (the DMA buffers)
+
+// ---- the settings page's list of sounds ------------------------------------------------------
+// Each plays on its own for a while, whatever the weather, the time and the settings (but at the volume set).
+// Rain and wind are continuous: the screen's loop holds them there (sampleRain, sampleWind) until sampleUntil.
+const int N_SAMPLES = N_RAIN + 1 + N_THUNDER + 3;
+const float LOOP_SECS = 10;  // how long rain and wind are played for
+static const char *RAIN_NAMES[N_RAIN] = {"Light rain", "Rain", "Heavy rain", "Downpour"};
+volatile int sampleRain = -1;  // the rain loop being played, or -1
+volatile bool sampleWind = false;
+volatile uint32_t sampleUntil = 0;
+volatile int samplePlaying = -1;
+
+bool sampling() { return (long)(sampleUntil - millis()) > 0; }
+
+void sampleInfo(int i, String &name, float &secs) {
+  if (i < N_RAIN) {
+    name = RAIN_NAMES[i];
+    secs = LOOP_SECS;
+  } else if ((i -= N_RAIN) == 0) {
+    name = "Wind";
+    secs = LOOP_SECS;
+  } else if (--i < N_THUNDER) {
+    name = String("Thunder ") + (i + 1);
+    secs = (float)THUNDER[i].samples / CLIP_RATE;
+  } else if ((i -= N_THUNDER) == 0) {
+    name = "Chime on the hour";
+    secs = 3.5f;
+  } else if (i == 1) {
+    name = "Demo mode chime";
+    secs = 2.5f;
+  } else {
+    name = "Volume change";
+    secs = 0.5f;
+  }
+}
+
+void stopSample() {
+  sampleUntil = millis();
+  samplePlaying = -1;
+  stopReq++;
+}
+
+void playSample(int i) {
+  if (i < 0 || i >= N_SAMPLES) return;
+  stopSample();
+  String name;
+  float secs;
+  sampleInfo(i, name, secs);
+  sampleRain = -1;
+  sampleWind = false;
+  samplePlaying = i;
+  sampleUntil = millis() + (uint32_t)(secs * 1000) + 500;
+  int k = i;
+  if (k < N_RAIN) sampleRain = k;
+  else if ((k -= N_RAIN) == 0) sampleWind = true;
+  else if (--k < N_THUNDER) {
+    thunderNear = 1;
+    thunderPick = k;  // as recorded: a close strike plays at its own speed (and a touch either way)
+    thunderReq++;
+  } else if ((k -= N_THUNDER) == 0) chimeReq++;
+  else if (k == 1) demoReq++;
+  else blipReq++;
+}
 
 // ---- synthesis ------------------------------------------------------------------------------
 uint32_t rng = 0x9E3779B9;
@@ -209,7 +273,7 @@ void task(void *) {
   static const float ARP_AT[5] = {0, 0.11f, 0.22f, 0.33f, 0.52f};   // seconds after the start
   static const float ARP_AMP[5] = {0.10f, 0.10f, 0.11f, 0.13f, 0.05f};
   static Res arp[10];
-  int demoSeen = demoReq, arpNext = 5;
+  int demoSeen = demoReq, arpNext = 5, stopSeen = stopReq;
   uint32_t arpT = 0;  // samples since it started
   float rain = 0, wind = 0, master = 0;  // smoothed levels
   float rainG[N_RAIN] = {0};
@@ -226,7 +290,9 @@ void task(void *) {
     const float k = 1.0f - expf(-(float)BLOCK / (1.5f * RATE));
     rain += (wantRain - rain) * k;
     wind += (wantWind - wind) * k;
-    master += ((quiet ? 0.0f : 1.0f) - master) * k;
+    // a sound from the settings page is heard straight away, even with sound off
+    const bool sample = sampling();
+    master += ((quiet && !sample ? 0.0f : 1.0f) - master) * (sample ? 0.5f : k);
     if (rnd() < 0.004f) gustTo = 0.4f + rnd() * 0.85f;  // a new gust about every 3 s
     gust += (gustTo - gust) * k * 0.6f;
     const float windGain = wind * gust * WIND_GAIN * master;
@@ -242,6 +308,10 @@ void task(void *) {
       float g = max(0.0f, 1 - fabsf(rain - at) / 0.25f) * min(1.0f, rain / 0.15f) * (0.45f + 0.55f * rain) *
                 RAIN_GAIN;
       rainP[i].gain = g * master * duck;
+    }
+    if (stopReq != stopSeen) {
+      stopSeen = stopReq;
+      for (auto &h : th) h.on = false;
     }
     if (thunderReq != thunderSeen) {
       thunderSeen = thunderReq;

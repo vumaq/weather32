@@ -1718,6 +1718,12 @@ void drawScreen() {
     audio::wantWind = constrain((kmh - 15) / 40, 0.0f, 1.0f);
     bool updating = updater::state == updater::INSTALLING || updater::state == updater::DONE;
     audio::quiet = !cfg.sound || loading || updating || (!cfg.soundWhenDim && dimNow > 0);
+    if (audio::sampling()) {  // the settings page is playing one sound on its own
+      audio::wantRain = audio::sampleRain >= 0 ? 0.2f + 0.25f * audio::sampleRain : 0;  // where that loop is loudest
+      audio::wantWind = audio::sampleWind ? 1 : 0;
+    } else {
+      audio::samplePlaying = -1;
+    }
     static int chimedHour = -1;
     if (cfg.chime && timeValid() && lt.tm_min == 0 && lt.tm_hour != chimedHour && !audio::quiet) audio::chimeReq++;
     if (timeValid() && lt.tm_min == 0) chimedHour = lt.tm_hour;
@@ -2011,6 +2017,13 @@ void pollSerial() {
         updater::testUrl = line.substring(1);
         updater::wantInstall = true;
         USBSerial.println("update: installing from the given address");
+      } else if (line.length() && line[0] == 'P') {  // P<n>: play sound n of the settings page's list; P: stop
+        if (line.length() > 1) audio::playSample(line.substring(1).toInt());
+        else audio::stopSample();
+        USBSerial.printf("sound %s\n", line.c_str() + 1);
+      } else if (line == "V") {  // check GitHub for a newer version, as the settings page does
+        updater::wantCheck = true;
+        USBSerial.println("update: checking");
       } else if (line == "X") {  // forget everything: a new board
         store.remove("cfg");
         USBSerial.println("settings cleared (restarting)");

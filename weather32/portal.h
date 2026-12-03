@@ -32,163 +32,7 @@ bool on = false;
 volatile int joinState = 0;  // 0 none, 1 connecting, 2 connected, 3 failed
 uint32_t joinSince = 0;
 
-const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>weather32 settings</title>
-<style>
-:root{--bg:#0e1726;--card:#17233a;--line:#26354f;--text:#e8eef8;--dim:#9fb0c8;--acc:#5fa8ff;--ok:#5fd38d;--bad:#ff7a6e}
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
-main{max-width:560px;margin:0 auto;padding:16px 14px 96px}h1{font-size:22px;margin:6px 0 2px}p.sub{margin:0 0 14px;color:var(--dim)}
-section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
-h2{font-size:15px;letter-spacing:.04em;text-transform:uppercase;color:var(--dim);margin:0 0 10px}
-label{display:block;margin:10px 0 4px;color:var(--dim);font-size:14px}
-input,select,button{font:inherit;color:inherit}input[type=text],input[type=password],input[type=number],select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0f1a2d}
-select{appearance:none;-webkit-appearance:none;padding-right:40px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%239fb0c8' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
-.row{display:flex;gap:10px}.row>*{flex:1}.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.seg button{flex:1;padding:9px 0;border:0;background:#0f1a2d;color:var(--dim)}.seg button.on{background:var(--acc);color:#04111f;font-weight:600}
-.btn{padding:10px 14px;border-radius:10px;border:0;background:var(--acc);color:#04111f;font-weight:600}.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
-.list{margin-top:8px;border:1px solid var(--line);border-radius:10px;overflow:hidden}.list div{padding:10px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between}
-.list div:last-child{border-bottom:0}.list div:hover{background:#1d2c47}.muted{color:var(--dim);font-size:14px}
-.switch{display:flex;justify-content:space-between;align-items:center;margin:10px 0}.switch input{width:22px;height:22px}
-input[type=range]{width:100%}.status{font-size:14px;margin-top:8px}.ok{color:var(--ok)}.bad{color:var(--bad)}
-footer{position:fixed;left:0;right:0;bottom:0;background:#0b1320ee;border-top:1px solid var(--line);padding:12px 14px}
-footer .in{max-width:560px;margin:0 auto;display:flex;gap:10px;align-items:center}footer .msg{flex:1;color:var(--dim);font-size:14px}
-</style></head><body><main>
-<h1>weather32</h1><p class="sub">Settings are kept on the board. Power it off and on again to leave demo mode.</p>
-
-<section><h2>Show</h2>
-<label for="demoPick">What the screen shows in demo mode</label>
-<select id="demoPick"><option value="-1">All (a new one every 8 seconds)</option></select>
-<p class="muted">Takes effect straight away. Not saved: demo mode always starts with all of them.</p>
-</section>
-
-<section><h2>Wi-Fi</h2>
-<div id="wifiNow" class="muted"></div>
-<div class="row" style="margin-top:10px"><button class="btn ghost" id="scanBtn" type="button">Find networks</button></div>
-<div id="nets" class="list" hidden></div>
-<label for="ssid">Network</label><input type="text" id="ssid" autocomplete="off" autocapitalize="none">
-<label for="pass">Password</label><input type="password" id="pass" autocomplete="off" placeholder="Not shown once saved: type it again to change it">
-<div class="row" style="margin-top:12px"><button class="btn" id="joinBtn" type="button">Save and connect</button></div>
-<div id="joinMsg" class="status"></div>
-</section>
-
-<section><h2>Location</h2>
-<div id="placeNow"></div><div id="tzNow" class="muted"></div>
-<label for="q">Find a town</label>
-<div class="row"><input type="text" id="q" placeholder="e.g. Christchurch"><button class="btn ghost" id="findBtn" type="button" style="flex:0 0 auto">Search</button></div>
-<div id="placeMsg" class="status muted"></div><div id="places" class="list" hidden></div>
-<details style="margin-top:10px"><summary class="muted">Latitude and longitude</summary>
-<div class="row"><div><label for="lat">Latitude</label><input type="text" id="lat" inputmode="decimal"></div>
-<div><label for="lon">Longitude</label><input type="text" id="lon" inputmode="decimal"></div></div></details>
-</section>
-
-<section><h2>Units</h2>
-<label>Temperature</label><div class="seg" id="temp"><button type="button" data-v="0">°C</button><button type="button" data-v="1">°F</button></div>
-<label>Wind</label><div class="seg" id="wind"><button type="button" data-v="0">km/h</button><button type="button" data-v="1">mph</button><button type="button" data-v="2">m/s</button><button type="button" data-v="3">knots</button></div>
-</section>
-
-<section><h2>Screen</h2>
-<label for="dayBright">Brightness by day <span id="dayBrightV" class="muted"></span></label><input type="range" id="dayBright" min="10" max="255">
-<label for="dimMode">Dim at night</label>
-<select id="dimMode"><option value="0">Never</option><option value="1">Between these hours</option><option value="2">Sunset to sunrise</option></select>
-<div class="row" id="hours"><div><label for="dimStart">From</label><select id="dimStart"></select></div><div><label for="dimEnd">Until</label><select id="dimEnd"></select></div></div>
-<div id="dimOpts"><label for="nightBright">Brightness at night <span id="nightBrightV" class="muted"></span></label><input type="range" id="nightBright" min="1" max="255">
-<label for="fadeMinutes">Fade over (minutes)</label><input type="number" id="fadeMinutes" min="0" max="120">
-<div class="switch"><span>Black and white when dim</span><input type="checkbox" id="mono"></div></div>
-</section>
-
-<section><h2>Sound</h2>
-<div class="switch"><span>Sound on</span><input type="checkbox" id="sound"></div>
-<label>Volume</label><div class="seg" id="volume"><button type="button" data-v="0">Low</button><button type="button" data-v="1">Medium</button><button type="button" data-v="2">High</button></div>
-<div class="switch"><span>Keep playing at night</span><input type="checkbox" id="soundWhenDim"></div>
-<div class="switch"><span>Chime on the hour</span><input type="checkbox" id="chime"></div>
-<p class="muted">On the board: tap the screen for the next volume, hold it for a second to turn sound off or on.</p>
-</section>
-
-<section><h2>Firmware</h2>
-<div>This board: <b id="fwNow"></b></div>
-<div id="fwMsg" class="status muted"></div>
-<div class="row" style="margin-top:10px;flex-direction:column"><button class="btn" id="fwInstall" type="button" hidden>Install</button>
-<button class="btn ghost" id="fwCheck" type="button">Check for updates</button></div>
-<p class="muted">Updates come from the weather32 releases on GitHub. Your settings are kept. Keep the board plugged in
-while it installs; it restarts when it's done (plug it in again with the 3 second hold to come back to this page).</p>
-</section>
-</main>
-<footer><div class="in"><div class="msg" id="msg"></div><button class="btn" id="saveBtn" type="button">Save</button></div></footer>
-<script>
-const $=id=>document.getElementById(id);let S={},chosen=null;
-function hourName(h){return h==0?'12am':h<12?h+'am':h==12?'12pm':(h-12)+'pm'}
-for(const id of['dimStart','dimEnd'])for(let h=0;h<24;h++)$(id).add(new Option(hourName(h),h));
-function seg(id,v){for(const b of $(id).children)b.classList.toggle('on',b.dataset.v==v);$(id).dataset.v=v}
-for(const id of['temp','wind','volume'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined)seg(id,e.target.dataset.v)};
-function showDim(){const m=$('dimMode').value;$('hours').hidden=m!='1';$('dimOpts').hidden=m=='0'}
-$('dimMode').onchange=showDim;
-for(const id of['dayBright','nightBright'])$(id).oninput=()=>$(id+'V').textContent=Math.round($(id).value/2.55)+'%';
-function fill(){
-  $('wifiNow').innerHTML=S.ssid?('Saved: <b>'+esc(S.ssid)+'</b>'+(S.passSaved?' (password saved)':'')):'No network saved yet';
-  if(!$('ssid').value)$('ssid').value=S.ssid||'';
-  $('placeNow').textContent=S.place;$('tzNow').textContent=S.tzName;$('lat').value=S.lat;$('lon').value=S.lon;
-  seg('temp',S.fahrenheit?1:0);seg('wind',S.wind);seg('volume',S.volume);
-  for(const id of['dayBright','nightBright']){$(id).value=S[id];$(id).oninput()}
-  $('dimMode').value=S.dimMode;$('dimStart').value=S.dimStart;$('dimEnd').value=S.dimEnd;$('fadeMinutes').value=S.fadeMinutes;
-  for(const id of['mono','sound','soundWhenDim','chime'])$(id).checked=S[id];showDim();
-}
-function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-async function load(){S=await(await fetch('/api/settings')).json();fill();status()}
-$('scanBtn').onclick=async()=>{
-  $('scanBtn').textContent='Looking...';$('nets').hidden=true;
-  for(let i=0;i<20;i++){const r=await(await fetch('/api/scan')).json();
-    if(!r.scanning){$('nets').innerHTML='';
-      for(const n of r.networks){const d=document.createElement('div');d.innerHTML='<span>'+esc(n.ssid)+'</span><span class="muted">'+(n.rssi>-60?'strong':n.rssi>-72?'good':'weak')+(n.open?'':' · locked')+'</span>';
-        d.onclick=()=>{$('ssid').value=n.ssid;$('pass').focus();$('nets').hidden=true};$('nets').append(d)}
-      $('nets').hidden=!r.networks.length;if(!r.networks.length)$('joinMsg').textContent='No networks found';break}
-    await new Promise(z=>setTimeout(z,700))}
-  $('scanBtn').textContent='Find networks'};
-$('joinBtn').onclick=async()=>{
-  const ssid=$('ssid').value.trim();if(!ssid){$('joinMsg').textContent='Choose a network first';return}
-  await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,pass:$('pass').value})});
-  $('pass').value='';S.ssid=ssid;S.passSaved=true;fill();status(true)};
-let polling=false;
-async function status(watch){const r=await(await fetch('/api/status')).json();const m=$('joinMsg');
-  m.className='status '+(r.state=='connected'?'ok':r.state=='failed'?'bad':'muted');
-  m.textContent=r.state=='connected'?'Connected to '+r.ssid:r.state=='connecting'?'Connecting to '+r.ssid+'...':r.state=='failed'?'Couldn\'t join '+r.ssid+': check the name and password':'';
-  if((watch||r.state=='connecting')&&!polling&&r.state!='connected'&&r.state!='failed'){polling=true;setTimeout(()=>{polling=false;status(true)},1500)}}
-$('findBtn').onclick=async()=>{
-  const q=$('q').value.trim();if(!q)return;$('placeMsg').textContent='Searching...';$('places').hidden=true;
-  const r=await fetch('/api/places?q='+encodeURIComponent(q));
-  if(!r.ok){$('placeMsg').textContent=r.status==503?'Searching needs the internet: connect the board to Wi-Fi first (or type the latitude and longitude)':'Search failed';return}
-  const list=await r.json();$('placeMsg').textContent=list.length?'Choose one:':'Nothing found';$('places').innerHTML='';
-  for(const p of list){const d=document.createElement('div');d.innerHTML='<span>'+esc(p.name)+'</span><span class="muted">'+esc(p.timezone)+'</span>';
-    d.onclick=()=>{chosen=p;$('placeNow').textContent=p.name;$('tzNow').textContent=p.timezone;$('lat').value=p.lat;$('lon').value=p.lon;$('places').hidden=true;$('placeMsg').textContent='Save to use it'};$('places').append(d)}
-  $('places').hidden=!list.length};
-$('q').onkeydown=e=>{if(e.key=='Enter')$('findBtn').onclick()};
-$('saveBtn').onclick=async()=>{
-  const b={fahrenheit:$('temp').dataset.v=='1',wind:+$('wind').dataset.v,dayBright:+$('dayBright').value,nightBright:+$('nightBright').value,
-    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,
-    mono:$('mono').checked,sound:$('sound').checked,volume:+$('volume').dataset.v,soundWhenDim:$('soundWhenDim').checked,chime:$('chime').checked};
-  if(chosen){b.place=chosen.name;b.tzName=chosen.timezone}
-  if($('lat').value!=S.lat||$('lon').value!=S.lon||chosen){b.lat=$('lat').value.trim();b.lon=$('lon').value.trim();if(!chosen)b.place=b.lat+', '+b.lon}
-  const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-  $('msg').textContent=r.ok?'Saved':'Not saved: '+await r.text();if(r.ok){chosen=null;load()}
-  setTimeout(()=>$('msg').textContent='',4000)};
-let fwPoll=null;
-async function fw(check){
-  const r=await(await fetch('/api/update'+(check?'?check=1':''))).json();const m=$('fwMsg');
-  $('fwNow').textContent='v'+r.version;$('fwInstall').hidden=r.state!='available';
-  m.className='status '+(r.state=='available'||r.state=='done'?'ok':/failed/.test(r.state)?'bad':'muted');
-  m.textContent={checking:'Checking...',up_to_date:'Up to date (latest is v'+r.latest+')',available:'v'+r.latest+' is available',
-    no_release:'No releases on GitHub yet',offline:'Checking needs the internet: connect the board to Wi-Fi first',
-    check_failed:'Couldn\'t check: '+r.error,installing:'Installing v'+r.latest+'... '+r.progress+'% (keep it plugged in)',
-    install_failed:'Install failed: '+r.error+'. Nothing changed',done:'Installed. The board is restarting'}[r.state]||'';
-  $('fwCheck').disabled=r.state=='installing'||r.state=='checking';
-  clearTimeout(fwPoll);if(r.state=='checking'||r.state=='installing'||check)fwPoll=setTimeout(()=>fw(false),r.state=='checking'||check?800:1000)}
-$('fwCheck').onclick=()=>fw(true);
-$('fwInstall').onclick=async()=>{$('fwInstall').hidden=true;await fetch('/api/update',{method:'POST'});fw(false)};
-(async()=>{const r=await(await fetch('/api/demo')).json();
-  r.list.forEach((n,i)=>$('demoPick').add(new Option((i+1)+'. '+n,i)));$('demoPick').value=r.pick})();
-$('demoPick').onchange=()=>fetch('/api/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pick:+$('demoPick').value})});
-load();fw(true);
-</script></body></html>)HTML";
+#include "page.h"  // the page itself: web/page.html, built by tools/make_page.py
 
 const char *ruleFor(const char *name) {  // the POSIX rule for an IANA zone name, or nullptr
   int lo = 0, hi = N_ZONES - 1;
@@ -456,6 +300,37 @@ void handleDemoPost() {
   server.send(200, "text/plain", "ok");
 }
 
+// the sounds, to listen to on the board's speaker
+void handleSoundsGet() {
+  JsonDocument d;
+  d["playing"] = audio::sampling() ? audio::samplePlaying : -1;
+  JsonArray a = d["list"].to<JsonArray>();
+  for (int i = 0; i < audio::N_SAMPLES; i++) {
+    String name;
+    float secs;
+    audio::sampleInfo(i, name, secs);
+    JsonObject o = a.add<JsonObject>();
+    o["name"] = name;
+    o["secs"] = roundf(secs * 10) / 10;
+  }
+  sendJson(200, d);
+}
+
+void handleSoundsPost() {  // {"play": n} or {"stop": true}
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("plain"))) {
+    server.send(400, "text/plain", "bad request");
+    return;
+  }
+  if (!audio::ok) {
+    server.send(503, "text/plain", "no sound on this board");
+    return;
+  }
+  if (in["play"].is<int>()) audio::playSample(in["play"]);
+  else audio::stopSample();
+  server.send(200, "text/plain", "ok");
+}
+
 void handleOther() {  // any other address (phones checking for a captive portal): the page
   server.sendHeader("Location", String("http://") + PORTAL_IP.toString() + "/", true);
   server.send(302, "text/plain", "");
@@ -469,7 +344,8 @@ void begin() {
   dns.start(53, "*", PORTAL_IP);
   server.on("/", HTTP_GET, [] {
     server.sendHeader("Cache-Control", "no-store");
-    server.send_P(200, "text/html", PAGE);
+    server.sendHeader("Content-Encoding", "gzip");
+    server.send_P(200, "text/html", (const char *)PAGE_GZ, sizeof PAGE_GZ);
   });
   server.on("/api/settings", HTTP_GET, handleSettingsGet);
   server.on("/api/settings", HTTP_POST, handleSettingsPost);
@@ -481,6 +357,8 @@ void begin() {
   server.on("/api/update", HTTP_POST, handleUpdatePost);
   server.on("/api/demo", HTTP_GET, handleDemoGet);
   server.on("/api/demo", HTTP_POST, handleDemoPost);
+  server.on("/api/sounds", HTTP_GET, handleSoundsGet);
+  server.on("/api/sounds", HTTP_POST, handleSoundsPost);
   server.on("/api/restart", HTTP_POST, [] {
     server.send(200, "text/plain", "ok");
     delay(300);

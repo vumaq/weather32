@@ -57,6 +57,7 @@ void check() {
   http.setConnectTimeout(10000);
   http.setTimeout(15000);
   http.setUserAgent("weather32/" FW_VERSION);
+  http.useHTTP10(true);  // a plain answer that ends when the connection closes: never sent in chunks
   if (!http.begin(client, String("https://api.github.com/repos/") + UPDATE_REPO + "/releases/latest")) {
     fail(CHECK_FAILED, "couldn't reach GitHub");
     return;
@@ -80,11 +81,16 @@ void check() {
   filter["tag_name"] = true;
   filter["assets"][0]["name"] = true;
   filter["assets"][0]["browser_download_url"] = true;
-  JsonDocument doc;
-  DeserializationError err = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+  // the whole answer first (a few KB), so a slow network can't cut the reading short part way
+  String body = http.getString();
   http.end();
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, body, DeserializationOption::Filter(filter));
   if (err) {
-    fail(CHECK_FAILED, "couldn't read GitHub's answer");
+    USBSerial.printf("update: %u bytes from GitHub, starting: %.80s\n", body.length(), body.c_str());
+    char m[64];
+    snprintf(m, sizeof m, "couldn't read GitHub's answer (%s, %u bytes)", err.c_str(), body.length());
+    fail(CHECK_FAILED, m);
     return;
   }
   const char *tag = doc["tag_name"] | "";
@@ -175,6 +181,10 @@ void task(void *) {
     if (wantCheck) {
       wantCheck = false;
       check();
+      if (state == CHECK_FAILED) {  // once more: a slow or busy network can spoil one answer
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        check();
+      }
     }
     if (wantInstall) {
       wantInstall = false;

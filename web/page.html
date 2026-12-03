@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>weather32 settings</title>
+<meta name="color-scheme" content="dark">
+<!-- the source of the board's settings page: tools/make_page.py builds the Tailwind CSS from page.css,
+     puts it in place of the link below and writes the page into weather32/page.h -->
+<link rel="stylesheet" href="page.css">
+</head><body>
+
+<header class="sticky top-0 z-20 border-b border-line bg-page/85 backdrop-blur">
+<div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+<div class="flex items-center gap-3">
+<svg class="size-9 shrink-0" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#16223a"/><circle cx="21.5" cy="13.5" r="5" fill="#fbbf24"/><path d="M11.5 27h13a5 5 0 0 0 .6-9.96A6.5 6.5 0 0 0 12.6 18.6 4.2 4.2 0 0 0 11.5 27z" fill="#e6edf7"/></svg>
+<div><div class="text-base/5 font-semibold">weather32</div><div class="text-xs text-dim">Settings</div></div>
+</div>
+<div class="flex items-center gap-2">
+<span class="pill" id="netPill"><span class="dot"></span><span id="netText">Wi-Fi</span></span>
+<span class="pill hidden sm:inline-flex" id="verPill"></span>
+</div>
+</div>
+</header>
+
+<div class="mx-auto max-w-6xl px-4 pt-4 pb-28 sm:px-6 lg:grid lg:grid-cols-[13rem_1fr] lg:gap-10 lg:pt-10">
+
+<nav aria-label="Sections" class="sticky top-16 z-10 -mx-4 mb-4 flex gap-1 overflow-x-auto border-b border-line bg-page/85 px-4 py-2 backdrop-blur
+  sm:-mx-6 sm:px-6 lg:top-26 lg:mx-0 lg:mb-0 lg:flex-col lg:self-start lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
+<a class="nav-link" href="#s-show">Demo</a>
+<a class="nav-link" href="#s-wifi">Wi-Fi</a>
+<a class="nav-link" href="#s-place">Location</a>
+<a class="nav-link" href="#s-units">Units</a>
+<a class="nav-link" href="#s-screen">Screen</a>
+<a class="nav-link" href="#s-sound">Sound</a>
+<a class="nav-link" href="#s-fw">Firmware</a>
+<p class="mt-6 hidden px-3 text-xs/5 text-dim lg:block">Settings are kept on the board. Power it off and on again to leave demo mode.</p>
+</nav>
+
+<main class="min-w-0 space-y-6">
+<div class="lg:hidden"><p class="text-sm text-dim">Settings are kept on the board. Power it off and on again to leave demo mode.</p></div>
+
+<section class="card" id="s-show">
+<div class="card-head"><h2>Demo</h2><p>What the screen shows while this page is open. Takes effect straight away.</p></div>
+<div class="card-body">
+<div><label class="field-label" for="demoPick">Weather shown</label>
+<select id="demoPick"><option value="-1">All (a new one every 8 seconds)</option></select>
+<p class="hint">Not saved: demo mode always starts with all of them.</p></div>
+</div></section>
+
+<section class="card" id="s-wifi">
+<div class="card-head"><h2>Wi-Fi</h2><p>The network the board uses for the weather, the time and updates.</p></div>
+<div class="card-body">
+<div class="flex flex-wrap items-center justify-between gap-3">
+<div id="wifiNow" class="text-sm text-dim"></div>
+<button class="btn-secondary" id="scanBtn" type="button">Find networks</button>
+</div>
+<div id="nets" class="pick-list" hidden></div>
+<div class="grid gap-5 sm:grid-cols-2">
+<div><label class="field-label" for="ssid">Network</label><input type="text" id="ssid" autocomplete="off" autocapitalize="none"></div>
+<div><label class="field-label" for="pass">Password</label><input type="password" id="pass" autocomplete="off" placeholder="Type it again to change it">
+<p class="hint">A saved password is never shown.</p></div>
+</div>
+<div class="flex flex-wrap items-center gap-4"><button class="btn-primary" id="joinBtn" type="button">Save and connect</button><div id="joinMsg" class="status"></div></div>
+</div></section>
+
+<section class="card" id="s-place" data-save>
+<div class="card-head"><h2>Location</h2><p>Where the forecast is for. The time zone comes with it.</p></div>
+<div class="card-body">
+<div class="flex items-start gap-3 rounded-lg border border-line bg-field px-4 py-3">
+<svg class="mt-0.5 size-5 shrink-0 text-acc" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M10 18s6-5.2 6-10A6 6 0 0 0 4 8c0 4.8 6 10 6 10zm0-7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" clip-rule="evenodd"/></svg>
+<div><div id="placeNow" class="font-medium"></div><div id="tzNow" class="text-sm text-dim"></div></div>
+</div>
+<div><label class="field-label" for="q">Find a town</label>
+<div class="flex gap-2"><input type="text" id="q" placeholder="e.g. Christchurch"><button class="btn-secondary" id="findBtn" type="button">Search</button></div>
+<div id="placeMsg" class="status mt-2"></div></div>
+<div id="places" class="pick-list" hidden></div>
+<details class="group">
+<summary class="flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-dim hover:text-fg">
+<svg class="size-4 transition group-open:rotate-90" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M7 4l6 6-6 6z"/></svg>Latitude and longitude</summary>
+<div class="mt-4 grid gap-5 sm:grid-cols-2">
+<div><label class="field-label" for="lat">Latitude</label><input type="text" id="lat" inputmode="decimal"></div>
+<div><label class="field-label" for="lon">Longitude</label><input type="text" id="lon" inputmode="decimal"></div>
+</div></details>
+</div></section>
+
+<section class="card" id="s-units" data-save>
+<div class="card-head"><h2>Units</h2><p>How temperatures and wind speeds are shown.</p></div>
+<div class="card-body grid gap-5 space-y-0 sm:grid-cols-2">
+<div><div class="field-label">Temperature</div><div class="seg" id="temp" role="group" aria-label="Temperature"><button type="button" data-v="0">°C</button><button type="button" data-v="1">°F</button></div></div>
+<div><div class="field-label">Wind</div><div class="seg" id="wind" role="group" aria-label="Wind"><button type="button" data-v="0">km/h</button><button type="button" data-v="1">mph</button><button type="button" data-v="2">m/s</button><button type="button" data-v="3">knots</button></div></div>
+</div></section>
+
+<section class="card" id="s-screen" data-save>
+<div class="card-head"><h2>Screen</h2><p>Brightness, and dimming at night.</p></div>
+<div class="card-body">
+<div><label class="field-label" for="dayBright">Brightness by day <span id="dayBrightV" class="font-normal text-dim tabular-nums"></span></label><input type="range" id="dayBright" min="10" max="255"></div>
+<div class="grid gap-5 sm:grid-cols-2">
+<div><label class="field-label" for="dimMode">Dim at night</label>
+<select id="dimMode"><option value="0">Never</option><option value="1">Between these hours</option><option value="2">Sunset to sunrise</option></select></div>
+<div class="grid grid-cols-2 gap-3" id="hours"><div><label class="field-label" for="dimStart">From</label><select id="dimStart"></select></div><div><label class="field-label" for="dimEnd">Until</label><select id="dimEnd"></select></div></div>
+</div>
+<div id="dimOpts" class="space-y-5">
+<div class="grid gap-5 sm:grid-cols-2">
+<div><label class="field-label" for="nightBright">Brightness at night <span id="nightBrightV" class="font-normal text-dim tabular-nums"></span></label><input type="range" id="nightBright" min="1" max="255"></div>
+<div><label class="field-label" for="fadeMinutes">Fade over</label>
+<div class="relative"><input type="number" id="fadeMinutes" min="0" max="120" class="pr-20"><span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-dim">minutes</span></div></div>
+</div>
+<label class="toggle-row border-t border-line"><span><span class="block font-medium">Black and white when dim</span><span class="block text-sm text-dim">Easier on the eyes in a dark room.</span></span><input type="checkbox" class="switch" id="mono"></label>
+</div>
+</div></section>
+
+<section class="card" id="s-sound" data-save>
+<div class="card-head"><h2>Sound</h2><p>Weather sounds and the hourly chime.</p></div>
+<div class="card-body">
+<div class="divide-y divide-line">
+<label class="toggle-row pt-0"><span class="font-medium">Sound on</span><input type="checkbox" class="switch" id="sound"></label>
+<label class="toggle-row"><span class="font-medium">Keep playing at night</span><input type="checkbox" class="switch" id="soundWhenDim"></label>
+<label class="toggle-row pb-0"><span class="font-medium">Chime on the hour</span><input type="checkbox" class="switch" id="chime"></label>
+</div>
+<div><div class="field-label">Volume</div><div class="seg sm:max-w-sm" id="volume" role="group" aria-label="Volume"><button type="button" data-v="0">Low</button><button type="button" data-v="1">Medium</button><button type="button" data-v="2">High</button></div>
+<p class="hint">On the board: tap the screen for the next volume, hold it for a second to turn sound off or on.</p></div>
+<div class="border-t border-line pt-5">
+<div class="mb-3 flex items-center justify-between gap-4"><div><div class="font-medium">Listen</div><div class="text-sm text-dim">Each sound plays on the board's speaker, at the saved volume, even with sound off.</div></div>
+<button class="btn-secondary" id="sndStop" type="button" hidden>Stop</button></div>
+<div id="sounds" class="grid gap-2 sm:grid-cols-2"></div>
+</div>
+</div></section>
+
+<section class="card" id="s-fw">
+<div class="card-head"><h2>Firmware</h2><p>Updates come from the weather32 releases on GitHub. Your settings are kept.</p></div>
+<div class="card-body">
+<div class="flex flex-wrap items-center justify-between gap-4">
+<div><div class="text-sm text-dim">Installed version</div><div class="text-lg font-semibold tabular-nums" id="fwNow"></div></div>
+<div class="flex gap-2"><button class="btn-secondary" id="fwCheck" type="button">Check for updates</button><button class="btn-primary" id="fwInstall" type="button" hidden>Install</button></div>
+</div>
+<div id="fwMsg" class="status"></div>
+<p class="hint">Keep the board plugged in while it installs. It restarts when it's done: plug it in again with the 3 second hold to come back to this page.</p>
+</div></section>
+</main>
+</div>
+
+<footer class="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-page/90 backdrop-blur">
+<div class="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3 sm:px-6 lg:pl-[calc(13rem+4rem)]">
+<div class="status flex-1 empty:block" id="msg"></div>
+<button class="btn-primary px-6" id="saveBtn" type="button">Save changes</button>
+</div>
+</footer>
+
+<script>
+const $=id=>document.getElementById(id);let S={},chosen=null;
+function hourName(h){return h==0?'12am':h<12?h+'am':h==12?'12pm':(h-12)+'pm'}
+for(const id of['dimStart','dimEnd'])for(let h=0;h<24;h++)$(id).add(new Option(hourName(h),h));
+function note(t,tone){$('msg').textContent=t;$('msg').dataset.tone=tone||''}
+function dirty(){note('Unsaved changes')}
+for(const s of document.querySelectorAll('[data-save]'))for(const ev of['input','change'])s.addEventListener(ev,e=>{if(e.target.id!='q')dirty()});
+function seg(id,v){for(const b of $(id).children)b.setAttribute('aria-pressed',b.dataset.v==v);$(id).dataset.v=v}
+for(const id of['temp','wind','volume'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined){seg(id,e.target.dataset.v);dirty()}};
+function showDim(){const m=$('dimMode').value;$('hours').hidden=m!='1';$('dimOpts').hidden=m=='0'}
+$('dimMode').onchange=showDim;
+for(const id of['dayBright','nightBright'])$(id).oninput=()=>$(id+'V').textContent=Math.round($(id).value/2.55)+'%';
+function fill(){
+  $('wifiNow').innerHTML=S.ssid?('Saved: <b class="text-fg">'+esc(S.ssid)+'</b>'+(S.passSaved?' (password saved)':'')):'No network saved yet';
+  if(!$('ssid').value)$('ssid').value=S.ssid||'';
+  $('placeNow').textContent=S.place||'No place set';$('tzNow').textContent=S.tzName;$('lat').value=S.lat;$('lon').value=S.lon;
+  seg('temp',S.fahrenheit?1:0);seg('wind',S.wind);seg('volume',S.volume);
+  for(const id of['dayBright','nightBright']){$(id).value=S[id];$(id).oninput()}
+  $('dimMode').value=S.dimMode;$('dimStart').value=S.dimStart;$('dimEnd').value=S.dimEnd;$('fadeMinutes').value=S.fadeMinutes;
+  for(const id of['mono','sound','soundWhenDim','chime'])$(id).checked=S[id];showDim();
+}
+function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function load(){S=await(await fetch('/api/settings')).json();fill();status()}
+$('scanBtn').onclick=async()=>{
+  $('scanBtn').textContent='Looking...';$('scanBtn').disabled=true;$('nets').hidden=true;
+  for(let i=0;i<20;i++){const r=await(await fetch('/api/scan')).json();
+    if(!r.scanning){$('nets').innerHTML='';
+      for(const n of r.networks){const d=document.createElement('div');d.innerHTML='<span class="font-medium">'+esc(n.ssid)+'</span><span class="text-xs text-dim">'+(n.rssi>-60?'strong':n.rssi>-72?'good':'weak')+(n.open?'':' · locked')+'</span>';
+        d.onclick=()=>{$('ssid').value=n.ssid;$('pass').focus();$('nets').hidden=true};$('nets').append(d)}
+      $('nets').hidden=!r.networks.length;if(!r.networks.length)$('joinMsg').textContent='No networks found';break}
+    await new Promise(z=>setTimeout(z,700))}
+  $('scanBtn').textContent='Find networks';$('scanBtn').disabled=false};
+$('joinBtn').onclick=async()=>{
+  const ssid=$('ssid').value.trim();if(!ssid){$('joinMsg').textContent='Choose a network first';return}
+  await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,pass:$('pass').value})});
+  $('pass').value='';S.ssid=ssid;S.passSaved=true;fill();status(true)};
+let polling=false;
+async function status(watch){const r=await(await fetch('/api/status')).json();const m=$('joinMsg');
+  m.dataset.tone=r.state=='connected'?'ok':r.state=='failed'?'bad':'';
+  m.textContent=r.state=='connected'?'Connected to '+r.ssid:r.state=='connecting'?'Connecting to '+r.ssid+'...':r.state=='failed'?'Couldn\'t join '+r.ssid+': check the name and password':'';
+  $('netPill').dataset.tone=r.state=='connected'?'ok':r.state=='failed'?'bad':r.state=='connecting'?'busy':'';
+  $('netText').textContent=r.state=='connected'?'Online':r.state=='connecting'?'Connecting':'Offline';
+  if((watch||r.state=='connecting')&&!polling&&r.state!='connected'&&r.state!='failed'){polling=true;setTimeout(()=>{polling=false;status(true)},1500)}}
+$('findBtn').onclick=async()=>{
+  const q=$('q').value.trim();if(!q)return;$('placeMsg').dataset.tone='';$('placeMsg').textContent='Searching...';$('places').hidden=true;
+  const r=await fetch('/api/places?q='+encodeURIComponent(q));
+  if(!r.ok){$('placeMsg').dataset.tone='bad';$('placeMsg').textContent=r.status==503?'Searching needs the internet: connect the board to Wi-Fi first (or type the latitude and longitude)':'Search failed';return}
+  const list=await r.json();$('placeMsg').textContent=list.length?'Choose one:':'Nothing found';$('places').innerHTML='';
+  for(const p of list){const d=document.createElement('div');d.innerHTML='<span class="font-medium">'+esc(p.name)+'</span><span class="text-xs text-dim">'+esc(p.timezone)+'</span>';
+    d.onclick=()=>{chosen=p;$('placeNow').textContent=p.name;$('tzNow').textContent=p.timezone;$('lat').value=p.lat;$('lon').value=p.lon;$('places').hidden=true;$('placeMsg').textContent='';dirty()};$('places').append(d)}
+  $('places').hidden=!list.length};
+$('q').onkeydown=e=>{if(e.key=='Enter')$('findBtn').onclick()};
+$('saveBtn').onclick=async()=>{
+  const b={fahrenheit:$('temp').dataset.v=='1',wind:+$('wind').dataset.v,dayBright:+$('dayBright').value,nightBright:+$('nightBright').value,
+    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,
+    mono:$('mono').checked,sound:$('sound').checked,volume:+$('volume').dataset.v,soundWhenDim:$('soundWhenDim').checked,chime:$('chime').checked};
+  if(chosen){b.place=chosen.name;b.tzName=chosen.timezone}
+  if($('lat').value!=S.lat||$('lon').value!=S.lon||chosen){b.lat=$('lat').value.trim();b.lon=$('lon').value.trim();if(!chosen)b.place=b.lat+', '+b.lon}
+  const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+  if(r.ok){note('Saved','ok');chosen=null;load();setTimeout(()=>{if($('msg').dataset.tone=='ok')note('')},4000)}
+  else note('Not saved: '+await r.text(),'bad')};
+let fwPoll=null;
+async function fw(check){
+  const r=await(await fetch('/api/update'+(check?'?check=1':''))).json();const m=$('fwMsg');
+  $('fwNow').textContent='v'+r.version;$('verPill').textContent='v'+r.version;$('fwInstall').hidden=r.state!='available';
+  m.dataset.tone=r.state=='available'||r.state=='done'?'ok':/failed/.test(r.state)?'bad':'';
+  m.textContent={checking:'Checking...',up_to_date:'Up to date (latest is v'+r.latest+')',available:'v'+r.latest+' is available',
+    no_release:'No releases on GitHub yet',offline:'Checking needs the internet: connect the board to Wi-Fi first',
+    check_failed:'Couldn\'t check: '+r.error,installing:'Installing v'+r.latest+'... '+r.progress+'% (keep it plugged in)',
+    install_failed:'Install failed: '+r.error+'. Nothing changed',done:'Installed. The board is restarting'}[r.state]||'';
+  $('fwCheck').disabled=r.state=='installing'||r.state=='checking';
+  clearTimeout(fwPoll);if(r.state=='checking'||r.state=='installing'||check)fwPoll=setTimeout(()=>fw(false),r.state=='checking'||check?800:1000)}
+$('fwCheck').onclick=()=>fw(true);
+$('fwInstall').onclick=async()=>{$('fwInstall').hidden=true;await fetch('/api/update',{method:'POST'});fw(false)};
+(async()=>{const r=await(await fetch('/api/demo')).json();
+  r.list.forEach((n,i)=>$('demoPick').add(new Option((i+1)+'. '+n,i)));$('demoPick').value=r.pick})();
+$('demoPick').onchange=()=>fetch('/api/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pick:+$('demoPick').value})});
+// the sounds: play one on the board
+let sndList=[],sndPoll=null;
+function sndShow(playing){
+  [...$('sounds').children].forEach((b,i)=>{const on=i==playing;b.setAttribute('aria-pressed',on);b.querySelector('.ic').innerHTML=on?ICON_STOP:ICON_PLAY});
+  $('sndStop').hidden=playing<0;
+  clearTimeout(sndPoll);if(playing>=0)sndPoll=setTimeout(sndGet,1000)}
+async function sndGet(){const r=await(await fetch('/api/sounds')).json();sndShow(r.playing)}
+async function sndPost(b){const r=await fetch('/api/sounds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+  if(!r.ok){note(await r.text(),'bad');return}sndGet()}
+const ICON_PLAY='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><path d="M6 4.5v11l9-5.5z"/></svg>',
+  ICON_STOP='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><rect x="5" y="5" width="10" height="10" rx="1.5"/></svg>';
+(async()=>{const r=await(await fetch('/api/sounds')).json();sndList=r.list;
+  r.list.forEach((s,i)=>{const b=document.createElement('button');b.type='button';
+    b.className='group flex items-center gap-3 rounded-lg border border-line bg-field px-3 py-2.5 text-left transition hover:border-[#2b3b58] hover:bg-raised aria-pressed:border-acc/60 aria-pressed:bg-acc/10';
+    b.innerHTML='<span class="ic grid size-8 shrink-0 place-items-center rounded-full bg-raised text-acc transition group-aria-pressed:bg-acc group-aria-pressed:text-ink"></span>'+
+      '<span class="min-w-0 flex-1 truncate text-sm font-medium">'+esc(s.name)+'</span><span class="text-xs text-dim tabular-nums">'+s.secs.toFixed(1)+' s</span>';
+    b.onclick=()=>sndPost(b.getAttribute('aria-pressed')=='true'?{stop:true}:{play:i});$('sounds').append(b)});
+  sndShow(r.playing)})();
+$('sndStop').onclick=()=>sndPost({stop:true});
+// the section being read is marked in the list of sections: the last one whose top is in the upper third
+const links=[...document.querySelectorAll('.nav-link')];
+function mark(){let cur=links[0];for(const a of links)if($(a.hash.slice(1)).getBoundingClientRect().top<innerHeight/3)cur=a;
+  if(innerHeight+scrollY>=document.body.scrollHeight-4)cur=links[links.length-1];
+  for(const a of links)a.setAttribute('aria-current',a==cur)}
+addEventListener('scroll',mark,{passive:true});addEventListener('resize',mark);mark();
+load();fw(true);
+</script></body></html>
