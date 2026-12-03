@@ -179,7 +179,7 @@ void task(void *) {
     if (wantInstall) {
       wantInstall = false;
       if (testUrl.length()) install(testUrl);
-      else if (state == AVAILABLE) install(url);
+      else if (url[0]) install(url);  // (the page has already shown it as installing)
     }
     vTaskDelay(pdMS_TO_TICKS(200));
   }

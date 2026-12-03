@@ -102,8 +102,8 @@ footer .in{max-width:560px;margin:0 auto;display:flex;gap:10px;align-items:cente
 <section><h2>Firmware</h2>
 <div>This board: <b id="fwNow"></b></div>
 <div id="fwMsg" class="status muted"></div>
-<div class="row" style="margin-top:10px"><button class="btn ghost" id="fwCheck" type="button">Check for updates</button>
-<button class="btn" id="fwInstall" type="button" hidden>Install</button></div>
+<div class="row" style="margin-top:10px;flex-direction:column"><button class="btn" id="fwInstall" type="button" hidden>Install</button>
+<button class="btn ghost" id="fwCheck" type="button">Check for updates</button></div>
 <p class="muted">Updates come from the weather32 releases on GitHub. Your settings are kept. Keep the board plugged in
 while it installs; it restarts when it's done (plug it in again with the 3 second hold to come back to this page).</p>
 </section>
