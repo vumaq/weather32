@@ -163,22 +163,6 @@ chime. The `X` serial command puts it back to these.
    On Linux your user needs to be in the `dialout` group to use the port.
 4. It starts in demo mode: join the `weather32` Wi-Fi network from a phone and set it up (see Settings).
 
-## Releasing an update
-
-Boards install releases of this repository from their settings page. To make one:
-
-1. Raise `FW_VERSION` in `weather32/version.h` (for example to `1.0.1`) and commit it.
-2. Tag that commit with the same version and push the tag:
-   ```sh
-   git tag v1.0.1 && git push origin main v1.0.1
-   ```
-3. The **Release** GitHub Action (`.github/workflows/release.yml`) builds the firmware and publishes a release with
-   `weather32.bin` (what boards install) and `weather32-full.bin` (a complete image to flash at address 0, for
-   example with a web flasher). It stops if the tag doesn't match `FW_VERSION`.
-
-Boards offer any release whose version is higher than their own. Whoever can publish releases here can update every
-board that installs them, so treat a release like shipping it.
-
 ## USB serial commands (115200)
 
 | Command | What it does |
