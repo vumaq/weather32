@@ -105,6 +105,47 @@ void check() {
   USBSerial.printf("update: this %s, latest %s%s\n", FW_VERSION, latest, state == AVAILABLE ? " (available)" : "");
 }
 
+// what's new in the last 3 releases, for the settings page: asked for by the page, fetched here (the phone may be on
+// the setup network, with no internet of its own) and kept until the next restart
+String notesJson;          // [{"tag_name","published_at","body"}, ...] as GitHub gives them (only those parts)
+volatile int notesState = 0;  // 0 not fetched, 1 fetching, 2 ready, 3 couldn't
+volatile bool wantNotes = false;
+
+void fetchNotes() {
+  if (WiFi.status() != WL_CONNECTED) {
+    notesState = 3;
+    return;
+  }
+  NetworkClientSecure client;
+  client.useBuiltinCACertBundle();
+  client.setHandshakeTimeout(15);
+  HTTPClient http;
+  http.setConnectTimeout(10000);
+  http.setTimeout(15000);
+  http.setUserAgent(UPDATE_ASSET);
+  http.useHTTP10(true);
+  if (!http.begin(client, String("https://api.github.com/repos/") + UPDATE_REPO + "/releases?per_page=3")) {
+    notesState = 3;
+    return;
+  }
+  http.addHeader("Accept", "application/vnd.github+json");
+  int code = http.GET();
+  String body = code == 200 ? http.getString() : String();
+  http.end();
+  JsonDocument filter, doc;
+  filter[0]["tag_name"] = true;
+  filter[0]["published_at"] = true;
+  filter[0]["body"] = true;
+  if (code != 200 || deserializeJson(doc, body, DeserializationOption::Filter(filter))) {
+    USBSerial.printf("update: couldn't get the release notes (%d)\n", code);
+    notesState = 3;
+    return;
+  }
+  notesJson = "";
+  serializeJson(doc, notesJson);
+  notesState = 2;
+}
+
 void install(const String &from) {
   state = INSTALLING;
   progress = 0;
@@ -185,6 +226,10 @@ void task(void *) {
         vTaskDelay(pdMS_TO_TICKS(2000));
         check();
       }
+    }
+    if (wantNotes) {
+      wantNotes = false;
+      fetchNotes();
     }
     if (wantInstall) {
       wantInstall = false;

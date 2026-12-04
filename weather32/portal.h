@@ -11,6 +11,7 @@
 //   GET  /api/places?q=    towns matching q (Open-Meteo's geocoding; needs the internet)
 //   GET  /api/update       this version, and the latest release (checks GitHub when asked: ?check=1)
 //   POST /api/update       install the latest release (then it restarts)
+//   GET  /api/notes        what's new in the last 3 releases (fetched from GitHub by the board)
 //   POST /api/restart      leave demo mode
 #pragma once
 #include <WebServer.h>
@@ -281,6 +282,19 @@ void handlePlaces() {
   sendJson(200, out);
 }
 
+// the last 3 releases' notes: {"state":"ready","releases":[...]}, or fetching (ask again) or failed
+void handleNotes() {
+  using namespace updater;
+  if (notesState == 0 || (notesState == 3 && server.hasArg("again"))) {
+    notesState = 1;
+    wantNotes = true;
+  }
+  String out = notesState == 2 ? "{\"state\":\"ready\",\"releases\":" + notesJson + "}"
+                               : String("{\"state\":\"") + (notesState == 3 ? "failed" : "fetching") + "\"}";
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", out);
+}
+
 void handleUpdateGet() {
   using namespace updater;
   static const char *names[] = {"idle", "checking", "up_to_date", "available", "no_release", "offline",
@@ -389,6 +403,7 @@ void begin() {
   server.on("/api/appass", HTTP_POST, handleApPass);
   server.on("/api/places", HTTP_GET, handlePlaces);
   server.on("/api/update", HTTP_GET, handleUpdateGet);
+  server.on("/api/notes", HTTP_GET, handleNotes);
   server.on("/api/update", HTTP_POST, handleUpdatePost);
   server.on("/api/demo", HTTP_GET, handleDemoGet);
   server.on("/api/demo", HTTP_POST, handleDemoPost);

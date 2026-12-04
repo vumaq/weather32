@@ -877,7 +877,7 @@ bool buildSkyStep(uint16_t *into) {
     if (!drawDeckCloud(sb.row, sb.x, day, dusk)) {
       sb.row++;
       sb.x = frand(-100, -20);
-      if (sb.row == 3) sb.stage = 3;
+      if (sb.row == 5) sb.stage = 3;
     }
   } else {
   // the bottom band for the overnight low and the next day's high, with a soft top edge and a divider
@@ -1056,7 +1056,7 @@ bool drawDeckCloud(int row, float &x, bool day, bool dusk) {
   if (x >= W + 120) return false;
   uint16_t ramp[32];
   cloudRampFor(K_CLOUDY, day, dusk, 70, ramp);
-  const int rowY[] = {20, 115, 210};
+  const int rowY[] = {20, 115, 210, 300, 390};  // down to the bottom: the band's darkening goes over them
   makeCloud(deckCloud, frand(95, CLOUD_RMAX), 4);  // a soft background: a coarse grid will do
   drawCloud(deckCloud, x, rowY[row] + frand(-15, 15), (uint8_t)frand(195, 235), ramp);
   x += frand(150, 200);

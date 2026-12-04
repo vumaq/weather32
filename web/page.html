@@ -253,11 +253,15 @@ async function fw(check){
     install_failed:'Install failed: '+r.error+'. Nothing changed',done:'Installed. The board is restarting'}[r.state]||'';
   $('fwCheck').disabled=r.state=='installing'||r.state=='checking';
   clearTimeout(fwPoll);if(r.state=='checking'||r.state=='installing'||check)fwPoll=setTimeout(()=>fw(false),r.state=='checking'||check?800:1000)}
-// what's new in the last 3 releases: the phone asks GitHub itself (nothing shows without the internet)
+// what's new in the last 3 releases
 let fwNotesAsked=false;
 async function fwNotes(now){
   if(fwNotesAsked)return;fwNotesAsked=true;
-  let rel;try{const r=await fetch('https://api.github.com/repos/vumaq/weather32/releases?per_page=3',{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)return;rel=await r.json()}catch(e){return}
+  // the board fetches them (the phone may be on its setup network, with no internet); failing that, the phone tries
+  let rel=null;
+  for(let i=0;i<30&&!rel;i++){let r;try{r=await(await fetch('/api/notes'+(i?'':'?again=1'))).json()}catch(e){break}
+    if(r.state=='ready')rel=r.releases;else if(r.state=='failed')break;else await new Promise(k=>setTimeout(k,1000))}
+  if(!rel){try{const r=await fetch('https://api.github.com/repos/vumaq/weather32/releases?per_page=3',{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)return;rel=await r.json()}catch(e){return}}
   const L=$('fwNotesList');L.replaceChildren();
   for(const x of rel){
     const v=String(x.tag_name||'').replace(/^v/i,''),d=new Date(x.published_at);
