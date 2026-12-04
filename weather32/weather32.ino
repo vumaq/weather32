@@ -1410,18 +1410,19 @@ void drawSettingsScreen() {
   const int cx = W / 2;
   for (size_t i = 0, n = (size_t)W * H; i < n; i++) fb[i] = page;
   fullDirty[0] = fullDirty[1] = true;  // the weather redrawn whole after this
-  drawText(fBody, "Join the Wi-Fi network", cx, 50, dim, CENTER);
-  drawText(fHead, PORTAL_SSID, cx, 90, acc, CENTER);
-  if (apPass[0]) {
-    drawText(fBody, "Password", cx, 134, dim, CENTER);
-    bool own = true;  // the kind it makes up (fCode has just those characters)
-    for (const char *c = apPass; *c; c++) own &= strchr(AP_PASS_CHARS, *c) != nullptr;
-    if (own && textWidth(fCode, apPass) <= W - 24) drawText(fCode, apPass, cx, 190, C_WHITE, CENTER);
-    else drawText(fHead, apPass, cx, 182, C_WHITE, CENTER);  // one set on the page
-  } else drawText(fHead, "No password", cx, 182, C_WHITE, CENTER);
-  drawText(fBody, "then open", cx, 242, dim, CENTER);
-  drawText(fHead, "192.168.4.1", cx, 282, acc, CENTER);
-  drawText(fBody, "Tap to close", cx, H - 26, rgb(100, 115, 140), CENTER);
+  // the network, the password and the address all big (smaller only if one is too wide, like a long password)
+  auto big = [&](const char *t, int baseline, uint16_t c) {
+    if (textWidth(fCode, t) <= W - 24) drawText(fCode, t, cx, baseline, c, CENTER);
+    else drawText(fHead, t, cx, baseline - 6, c, CENTER);
+  };
+  const int y = 10, h = H - 20;
+  drawText(fBody, "Join the Wi-Fi network", cx, y + 30, dim, CENTER);
+  big(PORTAL_SSID, y + 82, acc);
+  drawText(fBody, apPass[0] ? "Password" : "with no password", cx, y + 126, dim, CENTER);
+  if (apPass[0]) big(apPass, y + 178, C_WHITE);
+  drawText(fBody, "then open", cx, apPass[0] ? y + 222 : y + 180, dim, CENTER);
+  big("192.168.4.1", apPass[0] ? y + 274 : y + 232, acc);
+  drawText(fBody, "Tap to close", cx, y + h - 8, rgb(100, 115, 140), CENTER);
   present();
 }
 
