@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # every tag, for the release notes
 
       - name: Check the tag matches version.h
         run: |
@@ -44,5 +46,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # the notes: each change since the tag before (the settings page shows the last 3 releases' notes)
+          prev=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          notes=$(git log --no-merges --format='- %s' ${prev:+"$prev"..}"$GITHUB_REF_NAME" -- . ':!tools' ':!.github' ':!*.md' | sed 's/; v[0-9.]*$//')
           gh release create "$GITHUB_REF_NAME" weather32.bin weather32-full.bin \
-            --title "weather32 $GITHUB_REF_NAME" --generate-notes
+            --title "weather32 $GITHUB_REF_NAME" --notes "${notes:-weather32 $GITHUB_REF_NAME}"
