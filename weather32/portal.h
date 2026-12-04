@@ -282,47 +282,6 @@ void handlePlaces() {
   sendJson(200, out);
 }
 
-// the last 3 releases' notes: {"state":"ready","releases":[...]}, or fetching (ask again) or failed
-void handleNotes() {
-  using namespace updater;
-  if (notesState == 0 || (notesState == 3 && server.hasArg("again"))) {
-    notesState = 1;
-    wantNotes = true;
-  }
-  String out = notesState == 2 ? "{\"state\":\"ready\",\"releases\":" + notesJson + "}"
-                               : String("{\"state\":\"") + (notesState == 3 ? "failed" : "fetching") + "\"}";
-  server.sendHeader("Cache-Control", "no-store");
-  server.send(200, "application/json", out);
-}
-
-void handleUpdateGet() {
-  using namespace updater;
-  static const char *names[] = {"idle", "checking", "up_to_date", "available", "no_release", "offline",
-                                "check_failed", "installing", "install_failed", "done"};
-  if (server.hasArg("check") && state != CHECKING && state != INSTALLING && state != DONE) {
-    state = CHECKING;
-    wantCheck = true;
-  }
-  JsonDocument d;
-  d["version"] = FW_VERSION;
-  d["state"] = names[state];
-  d["latest"] = latest;
-  d["progress"] = progress;
-  d["error"] = error;
-  sendJson(200, d);
-}
-
-void handleUpdatePost() {
-  if (updater::state != updater::AVAILABLE) {
-    server.send(409, "text/plain", "no update to install");
-    return;
-  }
-  updater::state = updater::INSTALLING;
-  updater::progress = 0;
-  updater::wantInstall = true;
-  server.send(200, "text/plain", "ok");
-}
-
 // the conditions demo mode shows (DEMO[] in weather32.ino): all in turn, or just one
 void handleDemoGet() {
   static const char *TOD[3] = {"night", "day", "dusk"};
@@ -402,9 +361,7 @@ void begin() {
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/appass", HTTP_POST, handleApPass);
   server.on("/api/places", HTTP_GET, handlePlaces);
-  server.on("/api/update", HTTP_GET, handleUpdateGet);
-  server.on("/api/notes", HTTP_GET, handleNotes);
-  server.on("/api/update", HTTP_POST, handleUpdatePost);
+  updater::routes(server);  // /api/update and /api/notes
   server.on("/api/demo", HTTP_GET, handleDemoGet);
   server.on("/api/demo", HTTP_POST, handleDemoPost);
   server.on("/api/sounds", HTTP_GET, handleSoundsGet);

@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0  # every tag, for the release notes
+          submodules: true  # uiFramework32
 
       - name: Check the tag matches version.h
         run: |
@@ -38,7 +39,7 @@ jobs:
       - name: Build
         run: |
           arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" \
-            --libraries lib --build-path build weather32
+            --libraries lib --library uiFramework32 --build-path build weather32
           cp build/weather32.ino.bin weather32.bin
           cp build/weather32.ino.merged.bin weather32-full.bin
 

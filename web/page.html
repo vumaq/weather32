@@ -135,39 +135,23 @@
 </div>
 </div></section>
 
-<section class="card" id="s-fw">
-<div class="card-head"><h2>Firmware</h2><p>Updates come from the weather32 releases on GitHub. Your settings are kept.</p></div>
-<div class="card-body">
-<div class="flex flex-wrap items-center justify-between gap-4">
-<div><div class="text-sm text-dim">Installed version</div><div class="text-lg font-semibold tabular-nums" id="fwNow"></div></div>
-<div class="flex gap-2"><button class="btn-secondary" id="fwCheck" type="button">Check for updates</button><button class="btn-primary" id="fwInstall" type="button" hidden>Install</button></div>
-</div>
-<div id="fwMsg" class="status"></div>
-<p class="hint">Keep the board plugged in while it installs. It restarts when it's done: plug it in again with the 3 second hold to come back to this page.</p>
-<div id="fwNotes" class="mt-5 border-t border-line pt-4" hidden><h3 class="text-sm font-semibold text-fg">What's new</h3><div id="fwNotesList" class="mt-3 space-y-4"></div></div>
-</div></section>
+<section class="card" id="s-fw"></section>
 </main>
 </div>
 
 <div id="toasts" aria-live="polite" class="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2 px-4 sm:inset-x-auto sm:right-6 sm:items-end"></div>
 
+<script src="ui.js"></script>
 <script>
-const $=id=>document.getElementById(id);let S={},chosen=null;
+let S={},chosen=null;
 function hourName(h){return h==0?'12am':h<12?h+'am':h==12?'12pm':(h-12)+'pm'}
 for(const id of['dimStart','dimEnd'])for(let h=0;h<24;h++)$(id).add(new Option(hourName(h),h));
-// toasts: a note in the corner that something was saved (or why not), gone after a few seconds
-function toast(t,tone){const box=$('toasts'),d=document.createElement('div');d.className='toast';d.dataset.tone=tone||'ok';d.dataset.hide='';
-  d.innerHTML=(tone=='bad'?ICON_BAD:ICON_OK)+'<span>'+esc(t)+'</span>';box.append(d);
-  while(box.children.length>3)box.firstChild.remove();
-  requestAnimationFrame(()=>requestAnimationFrame(()=>delete d.dataset.hide));  // slides in
-  setTimeout(()=>{d.dataset.hide='';setTimeout(()=>d.remove(),300)},tone=='bad'?6000:3000)}
 // the settings as the page shows them, in the board's own form
 function form(){return{fahrenheit:$('temp').dataset.v=='1',wind:+$('wind').dataset.v,dayBright:+$('dayBright').value,nightBright:+$('nightBright').value,
     dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,sleepMin:+($('sleep').dataset.v||0),
     mono:$('mono').checked,sound:$('sound').checked,volume:+$('volume').dataset.v,soundWhenDim:$('soundWhenDim').checked,chime:$('chime').checked}}
 // every setting is saved as it's changed (text and number boxes when you leave them or press Enter, sliders when let go)
 for(const s of document.querySelectorAll('[data-save]'))s.addEventListener('change',e=>{if(e.target.id!='q')saveSoon(e.target)});
-function seg(id,v){for(const b of $(id).children)b.setAttribute('aria-pressed',b.dataset.v==v);$(id).dataset.v=v}
 for(const id of['temp','wind','volume','sleep'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined){seg(id,e.target.dataset.v);saveSoon(e.target)}};
 function showDim(){const m=$('dimMode').value;$('hours').hidden=m!='1';$('dimOpts').hidden=m=='0'}
 $('dimMode').onchange=showDim;
@@ -182,7 +166,6 @@ function fill(){
   $('dimMode').value=S.dimMode;$('dimStart').value=S.dimStart;$('dimEnd').value=S.dimEnd;$('fadeMinutes').value=S.fadeMinutes;
   for(const id of['mono','sound','soundWhenDim','chime'])$(id).checked=S[id];showDim();
 }
-function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function load(){S=await(await fetch('/api/settings')).json();fill();status()}
 $('scanBtn').onclick=async()=>{
   $('scanBtn').textContent='Looking...';$('scanBtn').disabled=true;$('nets').hidden=true;
@@ -242,39 +225,6 @@ async function save(){
     if(b.lat!==undefined){$('lat').value=S.lat;$('lon').value=S.lon;$('placeNow').textContent=S.place;$('tzNow').textContent=S.tzName;chosen=null}return}
   Object.assign(S,b);chosen=null;  // what the board has now (without reloading, which could undo typing in progress)
   $('placeNow').textContent=S.place;toast(saveWhat+' saved')}
-let fwPoll=null;
-async function fw(check){
-  const r=await(await fetch('/api/update'+(check?'?check=1':''))).json();const m=$('fwMsg');
-  $('fwNow').textContent='v'+r.version;fwNotes(r.version);$('verPill').textContent='v'+r.version;$('fwInstall').hidden=r.state!='available';
-  m.dataset.tone=r.state=='available'||r.state=='done'?'ok':/failed/.test(r.state)?'bad':'';
-  m.textContent={checking:'Checking...',up_to_date:'Up to date (latest is v'+r.latest+')',available:'v'+r.latest+' is available',
-    no_release:'No releases on GitHub yet',offline:'Checking needs the internet: connect the board to Wi-Fi first',
-    check_failed:'Couldn\'t check: '+r.error,installing:'Installing v'+r.latest+'... '+r.progress+'% (keep it plugged in)',
-    install_failed:'Install failed: '+r.error+'. Nothing changed',done:'Installed. The board is restarting'}[r.state]||'';
-  $('fwCheck').disabled=r.state=='installing'||r.state=='checking';
-  clearTimeout(fwPoll);if(r.state=='checking'||r.state=='installing'||check)fwPoll=setTimeout(()=>fw(false),r.state=='checking'||check?800:1000)}
-// what's new in the last 3 releases
-let fwNotesAsked=false;
-async function fwNotes(now){
-  if(fwNotesAsked)return;fwNotesAsked=true;
-  // the board fetches them (the phone may be on its setup network, with no internet); failing that, the phone tries
-  let rel=null;
-  for(let i=0;i<30&&!rel;i++){let r;try{r=await(await fetch('/api/notes'+(i?'':'?again=1'))).json()}catch(e){break}
-    if(r.state=='ready')rel=r.releases;else if(r.state=='failed')break;else await new Promise(k=>setTimeout(k,1000))}
-  if(!rel){try{const r=await fetch('https://api.github.com/repos/vumaq/weather32/releases?per_page=3',{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)return;rel=await r.json()}catch(e){return}}
-  const L=$('fwNotesList');L.replaceChildren();
-  for(const x of rel){
-    const v=String(x.tag_name||'').replace(/^v/i,''),d=new Date(x.published_at);
-    const items=String(x.body||'').split('\n').map(s=>s.trim()).filter(s=>/^[-*] /.test(s)).map(s=>s.slice(2).replace(/;\s*v\d+(\.\d+)+$/,'').trim()).filter(Boolean);
-    const box=document.createElement('div'),h=document.createElement('div'),ul=document.createElement('ul');
-    h.className='text-sm font-semibold text-fg';
-    h.textContent='v'+v+(isNaN(d)?'':'  ·  '+d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}))+(v==now?'  ·  installed':'');
-    ul.className='mt-1 list-disc space-y-1 pl-5 text-sm text-dim';
-    for(const t of items.length?items:['No notes for this one']){const li=document.createElement('li');li.textContent=t;ul.append(li)}
-    box.append(h,ul);L.append(box)}
-  $('fwNotes').hidden=!rel.length}
-$('fwCheck').onclick=()=>fw(true);
-$('fwInstall').onclick=async()=>{$('fwInstall').hidden=true;await fetch('/api/update',{method:'POST'});fw(false)};
 (async()=>{const r=await(await fetch('/api/demo')).json();
   r.list.forEach((n,i)=>$('demoPick').add(new Option((i+1)+'. '+n,i)));$('demoPick').value=r.pick})();
 $('demoPick').onchange=()=>fetch('/api/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pick:+$('demoPick').value})});
@@ -286,8 +236,6 @@ function sndShow(playing){
 async function sndGet(){const r=await(await fetch('/api/sounds')).json();sndShow(r.playing)}
 async function sndPost(b){const r=await fetch('/api/sounds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   if(!r.ok){toast(await r.text(),'bad');return}sndGet()}
-const ICON_OK='<svg viewBox="0 0 20 20" fill="currentColor" class="mt-0.5 size-4 shrink-0 text-ok"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-8 8a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L8 12.6l7.3-7.3a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>',
-  ICON_BAD='<svg viewBox="0 0 20 20" fill="currentColor" class="mt-0.5 size-4 shrink-0 text-bad"><path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM9 6a1 1 0 0 1 2 0v4a1 1 0 1 1-2 0V6zm1 8.5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z" clip-rule="evenodd"/></svg>';
 const ICON_PLAY='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><path d="M6 4.5v11l9-5.5z"/></svg>',
   ICON_STOP='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><rect x="5" y="5" width="10" height="10" rx="1.5"/></svg>';
 (async()=>{const r=await(await fetch('/api/sounds')).json();sndList=r.list;const groups={};
@@ -300,18 +248,5 @@ const ICON_PLAY='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><pa
       '<span class="min-w-0 flex-1 truncate text-sm font-medium">'+esc(s.name)+'</span><span class="text-xs text-dim tabular-nums">'+s.secs.toFixed(1)+' s</span>';
     b.onclick=()=>sndPost(b.getAttribute('aria-pressed')=='true'?{stop:true}:{play:i});g.append(b)});
   sndShow(r.playing)})();
-// the section being read is marked in the list of sections: the last one whose top is in the upper third
-const links=[...document.querySelectorAll('.nav-link')];
-function mark(){let cur=links[0];for(const a of links)if($(a.hash.slice(1)).getBoundingClientRect().top<innerHeight/3)cur=a;
-  if(innerHeight+scrollY>=document.body.scrollHeight-4)cur=links[links.length-1];
-  for(const a of links)a.setAttribute('aria-current',a==cur)}
-addEventListener('scroll',mark,{passive:true});addEventListener('resize',mark);mark();
-load();fw(true);
-// the eye beside a password box: shows what's typed, or hides it again
-const EYE='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
-  EYE_OFF='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>';
-for(const b of document.querySelectorAll('.eye')){const box=document.getElementById(b.dataset.for);
-  const show=on=>{box.type=on?'text':'password';b.innerHTML=on?EYE_OFF:EYE;const l=on?'Hide password':'Show password';
-    b.setAttribute('aria-label',l);b.title=l;b.setAttribute('aria-pressed',on)};
-  show(false);b.onclick=()=>{show(box.type=='password');box.focus()}}
+load();firmware({name:"weather32",repo:"vumaq/weather32",reload:false,hint:"Keep the board plugged in while it installs. It restarts when it's done: hold the screen for 3 seconds to come back to this page."});
 </script></body></html>
