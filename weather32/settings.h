@@ -75,6 +75,15 @@ void saveApPass(const char *p) {
   strlcpy(apPass, p, sizeof apPass);
   store.putString("appass", apPass);
 }
+// a new password for it: 8 random lowercase letters and digits, leaving out the ones that are easily mixed up
+// (0 o, 1 l i), for typing on a phone from what the screen shows. A new board makes up its own
+static const char AP_PASS_CHARS[] = "abcdefghjkmnpqrstuvwxyz23456789";
+void newApPass() {
+  char p[9];
+  for (int i = 0; i < 8; i++) p[i] = AP_PASS_CHARS[esp_random() % (sizeof AP_PASS_CHARS - 1)];
+  p[8] = 0;
+  saveApPass(p);
+}
 
 // goes dark after this many minutes untouched (0: never); a touch then only wakes it. Kept on its own, not in
 // Settings, so boards from before keep their settings
@@ -103,6 +112,7 @@ void loadSettings() {
   cfg.place[sizeof cfg.place - 1] = cfg.lat[sizeof cfg.lat - 1] = cfg.lon[sizeof cfg.lon - 1] = 0;
   cfg.tzName[sizeof cfg.tzName - 1] = cfg.tz[sizeof cfg.tz - 1] = 0;
   cfg.volume = min<uint8_t>(cfg.volume, 2);
+  if (!store.isKey("appass")) newApPass();  // a new board: a password of its own (demo mode shows it)
   store.getString("appass", apPass, sizeof apPass);
   if (apPass[0] && !validApPass(apPass)) apPass[0] = 0;
   sleepMin = store.getUChar("sleepmin", 0);

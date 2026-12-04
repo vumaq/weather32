@@ -30,14 +30,13 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**, in a 3
 - **Brightness:** full by day; at night it fades down over 30 minutes to a dim black and white, and fades back up so it's
   fully bright again by morning. By default the night is 11pm–5am; it can follow sunset and sunrise instead, or never dim
   (all set on the settings page). Touch the screen while it's dimmed to wake it fully for 2 minutes.
-- **Touch:** tap to step through three volumes (a blip for each, a rising pair at the loudest); hold for a second to
-  turn the sound off or on (a falling pair when it goes off). The speaker in the top bar
+- **Touch:** tap to step through three volumes (a blip for each, a rising pair at the loudest); hold for a second
+  (and let go before 3) to turn the sound off or on (a falling pair when it goes off). The speaker in the top bar
   shows which (an ✕ when off). Kept over a restart
-- **Demo mode and settings:** hold a finger on the screen for 3 seconds, starting within 5 seconds of plugging it in
-  (or start a new board, which has no Wi-Fi saved) and it steps through the weather and times of day, 8 seconds each (or holds one, picked on the settings page), and opens its settings page: join the
-  board's own Wi-Fi network `weather32` (open, or with the password you set) and the page opens, or go to http://192.168.4.1. The top bar says
-  so in turn with DEMO MODE. Plug it in again without touching it to leave. Start the hold after it powers up: a finger
-  already on the screen as it's plugged in isn't seen (the touch controller takes it as the empty screen)
+- **Demo mode and settings:** hold a finger on the screen for 3 seconds, any time, and it steps through the weather
+  and times of day, 8 seconds each (or holds one, picked on the settings page), and opens its settings page. Until a
+  phone joins, a card in big type shows how: join the board's own Wi-Fi network `weather32` with the password shown
+  (each board makes up its own), then open http://192.168.4.1. A tap leaves demo mode
 - Smooth animation: double-buffered, drawing on one core while the other streams frames to the panel over DMA
   (about 50 fps with rain); only the parts the effects touched are redrawn each frame
 
@@ -65,19 +64,16 @@ compiling in and settings survive a restart and new firmware.
 
 ### Opening the settings page
 
-1. Put the board in demo mode: plug it in, then within 5 seconds put a finger on the screen and hold it there for
-   3 seconds. The screen dims as you hold, then goes to full brightness, DEMO MODE shows and it chimes (unless the
-   sound is off). Start the hold after it powers
-   up, not before: holding a finger on the screen while plugging it in doesn't work, because the touch controller takes
-   whatever it feels at power-up as the empty screen and ignores it. A board with no Wi-Fi saved (a new one, or after
-   the `X` serial command) starts in demo mode by itself.
-2. On a phone or laptop, join the Wi-Fi network **`weather32`**. It's open unless you've given it a password (see
-   below). The top bar on the board takes turns showing DEMO MODE, "Settings: Wi-Fi weather32" and "then open
-   192.168.4.1".
+1. Put the board in demo mode: hold a finger on the screen for 3 seconds, any time. The screen dims as you hold,
+   then goes to full brightness and it chimes (unless the sound is off). A board with no Wi-Fi saved (a new one, or
+   after the `X` serial command) says to do this. (If the screen is dimmed for the night or dark, the first touch
+   only wakes it: then hold.)
+2. On a phone or laptop, join the Wi-Fi network **`weather32`** with the password the screen shows. Each board makes
+   up its own (8 lowercase letters and digits, none that look alike); the card showing it goes once a phone joins.
 3. The settings page usually opens by itself. If it doesn't, open **http://192.168.4.1** in a browser (type the
    `http://`). If the phone says the network has no internet, choose to stay connected; it only serves this page.
-4. When you're done, plug the board in again without touching the screen. It leaves demo mode, and the `weather32`
-   network and the page go away; nothing listens for settings outside demo mode.
+4. When you're done, tap the screen. It restarts out of demo mode, and the `weather32` network and the page go away;
+   nothing listens for settings outside demo mode.
 
 While it's in demo mode the board also stays on your home Wi-Fi (if one is saved), which the town search needs, and
 the page can be reached on the board's home network address too.
@@ -103,8 +99,8 @@ the page can be reached on the board's home network address too.
   nearby can join it while the board is in demo mode, and what's typed on this page, your Wi-Fi password included,
   goes over the air unencrypted. Turn it on, type a password (8 to 63 letters, digits or symbols, no spaces) and
   **Save password**: the network restarts, and from then on joining `weather32` asks for it. Turning the switch off
-  makes it open again. The password is never shown, on the board or on this page, so keep a note of it: if
-  it's forgotten, the only way back in is the `X` serial command over USB, which resets every setting.
+  makes it open again. It's on from the start: each board makes up its own password, and demo mode's card shows
+  it on the screen (a password typed here shows there too), so there's nothing to remember.
 
 **Location**
 - The current place and its time zone.
@@ -200,7 +196,8 @@ chime, and an open settings network. The `X` serial command puts it back to thes
 | `K<n>` | Play thunder clip n (0-4) |
 | `P<n>` / `P` | Play sound n of the settings page's list (0-14: rain light to heavy, wind, thunder 1-5, chimes, the volume tones) / stop |
 | `V<0-100>` | Set the volume until the next restart |
-| `Z` | Demo mode and the settings page, without the touch at power-up |
+| `Z` | Demo mode and the settings page, without the 3 s hold |
+| `P` | A new password for demo mode's network (the screen shows it) |
 | `J<network><tab><password>` | Save the Wi-Fi and restart |
 | `X` | Forget all settings and restart, as a new board |
 | `U<url>` | Install firmware from that address (http or https), for testing updates |

@@ -42,6 +42,9 @@ FONTS = [
     ("fLabel", "Inter-SemiBold.otf", 18, ASCII),
     ("fSub", "Inter-Regular.otf", 22, ASCII),
     ("fTop", "Inter-SemiBold.otf", 21, ASCII),
+    ("fBody", "Inter-Regular.otf", 24, ASCII),       # demo mode's settings card: its lines
+    ("fHead", "Inter-SemiBold.otf", 32, ASCII),      # ...the network's name, the address
+    ("fCode", "InterDisplay-SemiBold.otf", 48, "abcdefghjkmnpqrstuvwxyz23456789"),  # ...the password
 ]
 
 

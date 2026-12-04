@@ -308,16 +308,17 @@ volatile int wifiRssi = 0;
 int previewCode = -2;  // -2 = off
 const int CODE_BLANK = -3;  // previewCode: the screen before the first forecast (the sky and the top bar only)
 int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
-// demo mode: started by a finger on the screen at power-up; cycles through the weather and times of day
-bool demoMode = false, ignoreTouch = false;
+// demo mode: a 3 s hold on the screen, any time; cycles through the weather and times of day, with the settings
+// page on its own Wi-Fi network. A tap ends it
+bool demoMode = false;
+volatile int portalPhones = 0;  // phones on demo mode's network (checked once a second): none, it shows the settings card
 volatile int demoPick = -1;  // -1 cycles through them all; otherwise the one DEMO[] step to show (settings page)
 const uint32_t DEMO_STEP_MS = 8000;
-const uint32_t DEMO_WINDOW_MS = 5000;  // after power-up: a hold that starts by then...
-const uint32_t DEMO_HOLD_MS = 3000;    // ...and lasts this long starts demo mode
+const uint32_t DEMO_HOLD_MS = 3000;    // a hold this long starts demo mode
 volatile uint32_t demoHoldSince = 0;    // while that hold goes on: when it started (the screen dims as it does)
 const int8_t DEMO[][2] = {  // weather code, time of day (0 night, 1 day, 2 dusk)
     {0, 1},  {0, 2},  {0, 0},  {2, 1},  {2, 0},  {3, 1},  {45, 1}, {45, 0},
-    {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1}, {CODE_BLANK, 1},
+    {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1},
 };
 const int N_DEMO = sizeof DEMO / sizeof DEMO[0];
 
@@ -570,6 +571,7 @@ void netTask(void *) {
       continue;
     }
     lastTick = millis();
+    portalPhones = portal::on ? WiFi.softAPgetStationNum() : 0;
     if (refetchWeather) {  // a new place or units: fetch now
       refetchWeather = false;
       fetched = false;
@@ -1394,6 +1396,35 @@ int drawTemp(const AAFont &f, float t, int x, int baseline, uint16_t c, Align a)
   return drawTextS(f, b, x, baseline, c, a);
 }
 
+// demo mode, until a phone joins its network: a screen of its own saying how to reach the settings page, in big
+// type (the weather previews show once a phone is on it)
+void drawSettingsScreen() {
+  static uint32_t last = 0;
+  if (millis() - last < 250) {  // it doesn't move: a few frames a second is plenty
+    delay(5);
+    return;
+  }
+  last = millis();
+  audio::quiet = true;  // (the demo chime still plays)
+  const uint16_t page = rgb(10, 17, 30), dim = rgb(150, 165, 190), acc = rgb(96, 165, 250);
+  const int cx = W / 2;
+  for (size_t i = 0, n = (size_t)W * H; i < n; i++) fb[i] = page;
+  fullDirty[0] = fullDirty[1] = true;  // the weather redrawn whole after this
+  drawText(fBody, "Join the Wi-Fi network", cx, 50, dim, CENTER);
+  drawText(fHead, PORTAL_SSID, cx, 90, acc, CENTER);
+  if (apPass[0]) {
+    drawText(fBody, "Password", cx, 134, dim, CENTER);
+    bool own = true;  // the kind it makes up (fCode has just those characters)
+    for (const char *c = apPass; *c; c++) own &= strchr(AP_PASS_CHARS, *c) != nullptr;
+    if (own && textWidth(fCode, apPass) <= W - 24) drawText(fCode, apPass, cx, 190, C_WHITE, CENTER);
+    else drawText(fHead, apPass, cx, 182, C_WHITE, CENTER);  // one set on the page
+  } else drawText(fHead, "No password", cx, 182, C_WHITE, CENTER);
+  drawText(fBody, "then open", cx, 242, dim, CENTER);
+  drawText(fHead, "192.168.4.1", cx, 282, acc, CENTER);
+  drawText(fBody, "Tap to close", cx, H - 26, rgb(100, 115, 140), CENTER);
+  present();
+}
+
 void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, int bars) {
   memset(fgA, 0, (size_t)W * H);
   fgMode = true;
@@ -1403,9 +1434,6 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     if (updater::state == updater::DONE) snprintf(buf, sizeof buf, "Updated: restarting");
     else snprintf(buf, sizeof buf, "Updating... %d%%", (int)updater::progress);
     drawTextS(fTop, buf, LEFT_X, 50, C_WHITE);
-  } else if (demoMode) {  // and, in turn, how to reach the settings page
-    static const char *MSG[3] = {"DEMO MODE", "Settings: Wi-Fi weather32", "then open 192.168.4.1"};
-    drawTextS(fTop, MSG[millis() / 3000 % 3], LEFT_X, 50, C_WHITE);
   } else if (timeValid()) {
     char wd[4];
     strftime(wd, sizeof wd, "%a", &lt);
@@ -1428,9 +1456,13 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     char l1[40], l2[48];
     const char *a = "", *b = "";
     bool busy = true;
-    switch (previewLoad >= 0 ? previewLoad : netState) {
+    switch (previewLoad >= 0 ? previewLoad : !cfg.ssid[0] ? NS_JOIN_FAILED : netState) {  // (none saved: say how to set it up)
       case NS_NO_SSID: a = "Wi-Fi network not found"; b = cfg.ssid; busy = false; break;
-      case NS_JOIN_FAILED: a = "Couldn't join Wi-Fi"; b = "Check the password (in demo mode)"; busy = false; break;
+      case NS_JOIN_FAILED:
+        a = cfg.ssid[0] ? "Couldn't join Wi-Fi" : "No Wi-Fi saved";
+        b = cfg.ssid[0] ? "Hold the screen 3 s for settings" : "Hold the screen 3 s to set it up";
+        busy = false;
+        break;
       case NS_TIME: a = "Getting the time"; b = "From internet time servers"; break;
       case NS_FETCH: a = "Getting the forecast"; b = "From Open-Meteo"; break;
       case NS_FETCH_FAILED: a = "Forecast didn't load"; b = "Trying again in a minute"; busy = false; break;
@@ -1653,6 +1685,10 @@ uint32_t tCopy = 0, tFx = 0, tComp = 0, tWait = 0;  // profiling, microseconds
 static float rayS = 0;  // the light shafts' strength, easing to where it's going
 
 void drawScreen() {
+  if (demoMode && portalPhones == 0) {
+    drawSettingsScreen();
+    return;
+  }
   time_t now = time(nullptr);
   struct tm lt;
   localtime_r(&now, &lt);
@@ -1748,7 +1784,7 @@ void drawScreen() {
                                                         : WIFI_SEEK + (millis() / 350) % 5;
   uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
                  (uint32_t)code * 131 + day * 3 + wifiUp + (previewCode != -2) * 7919 +
-                 (cfg.sound * 3 + cfg.volume + 1) * 15485863 + (demoMode ? millis() / 3000 % 3 + 1 : 0) * 7 + (updater::state * 101 + updater::progress) * 7919 +
+                 (cfg.sound * 3 + cfg.volume + 1) * 15485863 + demoMode * 7 + (updater::state * 101 + updater::progress) * 7919 +
                  (w.ok ? 0 : (previewLoad >= 0 ? previewLoad : netState) * 104729 + (millis() / 500) % 4 * 1299709);  // loading text and its dots
   static uint32_t fgKey = 0xFFFFFFFF;
   if (key != fgKey) {
@@ -1933,10 +1969,6 @@ void pollTouch() {
   static uint32_t lastPoll = 0, downSince = 0;
   if (millis() - lastPoll < 30) return;
   lastPoll = millis();
-  if (ignoreTouch) {  // the finger that started demo mode: wait for it to lift
-    if (!touched()) ignoreTouch = false;
-    return;
-  }
   static bool held = false, waking = false;
   if (touched()) {
     if (!downSince) {
@@ -1950,12 +1982,30 @@ void pollTouch() {
       if (waking) USBSerial.println("touch: awake");
     }
     lastTouchAt = millis();
-    if (!held && !waking && millis() - downSince >= HOLD_MS) {  // hold: sound off / on
-      held = true;
-      setSound(!cfg.sound, cfg.volume);
+    // held 3 s, any time: demo mode and its settings page. The screen dims as it's held, so you know it's counting
+    uint32_t heldMs = millis() - downSince;
+    if (!held && !waking && !demoMode) {
+      if (heldMs >= 400) demoHoldSince = downSince | 1;  // (| 1: never 0, which means no hold)
+      if (heldMs >= DEMO_HOLD_MS) {
+        held = true;
+        demoHoldSince = 0;
+        demoMode = true;
+        if (cfg.sound) audio::demoReq++;  // a rising chime (not with sound off): it says the hold worked
+        USBSerial.println("demo mode");
+      }
     }
   } else {
-    if (downSince && !held && !waking) setSound(true, cfg.sound ? (cfg.volume + 1) % 3 : cfg.volume);  // tap: next volume
+    uint32_t heldMs = downSince ? millis() - downSince : 0;
+    demoHoldSince = 0;
+    if (downSince && !held && !waking) {
+      if (demoMode) {  // demo mode: a tap ends it (a restart, back to the forecast)
+        USBSerial.println("touch: leaving demo mode");
+        if (saveAt) saveAt = millis() | 1, saveIfDue();
+        delay(100);
+        ESP.restart();
+      } else if (heldMs >= HOLD_MS) setSound(!cfg.sound, cfg.volume);  // a hold, let go before 3 s: sound off / on
+      else setSound(true, cfg.sound ? (cfg.volume + 1) % 3 : cfg.volume);  // tap: next volume
+    }
     downSince = 0;
     held = false;
   }
@@ -2052,6 +2102,10 @@ void pollSerial() {
         USBSerial.flush();
         delay(200);
         ESP.restart();
+      } else if (line == "P") {  // a new password for demo mode's network (the screen shows it)
+        newApPass();
+        if (portal::on) portal::restartApAt = millis() | 1;
+        USBSerial.println("settings network: new password");
       } else if (line == "Z") {  // demo mode (and the settings page) without a touch at power-up
         demoMode = true;
         USBSerial.println("demo mode");
@@ -2114,7 +2168,7 @@ void setup() {
   USBSerial.setTxTimeoutMs(0);  // never wait on USB output: with the port closed each print would stall the drawing
   updater::bootCheck();  // before anything that could crash
   loadSettings();
-  demoMode = !cfg.ssid[0];  // nothing to connect to yet: demo mode, with the settings page
+  // (no Wi-Fi saved yet: the screen says to hold it for the settings)
   setenv("TZ", cfg.tz, 1);
   tzset();
 
@@ -2170,31 +2224,6 @@ void loop() {
     lastNtp = time(nullptr);
     writeRtc(lastNtp);
     USBSerial.printf("ntp: synced %lld\n", (long long)lastNtp);
-  }
-  // a finger put on the screen in the first few seconds after power-up: demo mode. (One already there
-  // as it powers up isn't seen: the touch chip takes it as the untouched screen when it calibrates.)
-  // demo mode: a 3 s hold starting in the first 5 s (the touches of that hold don't change the sound)
-  static bool demoChecked = false, demoHolding = false;
-  static uint32_t demoHold = 0;  // when the hold started
-  if (!demoChecked) {
-    if (touched()) {
-      if (!demoHolding && millis() <= DEMO_WINDOW_MS) {
-        demoHolding = true;
-        demoHold = millis();
-        USBSerial.printf("demo hold: finger down at %lu ms\n", (unsigned long)millis());
-      }
-      if (demoHolding) ignoreTouch = true;  // until it lifts
-      if (demoHolding && millis() - demoHold >= DEMO_HOLD_MS) {
-        demoMode = true;
-        if (cfg.sound) audio::demoReq++;  // a rising chime (not with sound off): it says the hold worked
-        USBSerial.println("demo mode");
-      }
-    } else {
-      if (demoHolding) USBSerial.printf("demo hold: let go after %lu ms\n", (unsigned long)(millis() - demoHold));
-      demoHolding = false;  // let go too soon
-    }
-    demoHoldSince = demoHolding && !demoMode ? demoHold | 1 : 0;  // (| 1: never 0, which means no hold)
-    if (demoMode || (!demoHolding && millis() > DEMO_WINDOW_MS)) demoChecked = true;  // (already on with no Wi-Fi saved)
   }
   pollTouch();
   saveIfDue();
