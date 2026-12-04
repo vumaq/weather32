@@ -51,6 +51,20 @@
 }
 
 @layer components {
+  /* a password box with an eye button inside its right end, to show what's typed */
+  .reveal {
+    @apply relative;
+  }
+  .reveal > input {
+    @apply pr-14;
+  }
+  .eye {
+    @apply absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-lg text-dim transition
+      hover:text-fg aria-pressed:text-acc;
+  }
+  .eye svg {
+    @apply size-6;
+  }
   .card {
     @apply scroll-mt-28 overflow-hidden rounded-xl border border-line bg-card shadow-lg shadow-black/20 lg:scroll-mt-24;
   }
@@ -120,6 +134,10 @@
   }
   [data-tone="busy"] > .dot {
     @apply animate-pulse bg-warn;
+  }
+  .toast {
+    @apply pointer-events-auto flex max-w-sm items-start gap-2.5 rounded-xl border border-line bg-raised px-4 py-3 text-sm
+      shadow-lg shadow-black/40 transition duration-300 data-[hide]:translate-y-2 data-[hide]:opacity-0;
   }
   .nav-link {
     @apply rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap text-dim transition hover:bg-card hover:text-fg

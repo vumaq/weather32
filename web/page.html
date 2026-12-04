@@ -55,7 +55,7 @@
 <div id="nets" class="pick-list" hidden></div>
 <div class="grid gap-5 sm:grid-cols-2">
 <div><label class="field-label" for="ssid">Network</label><input type="text" id="ssid" autocomplete="off" autocapitalize="none"></div>
-<div><label class="field-label" for="pass">Password</label><input type="password" id="pass" autocomplete="off" placeholder="Type it again to change it">
+<div><label class="field-label" for="pass">Password</label><div class="reveal"><input type="password" id="pass" autocomplete="off" placeholder="Type it again to change it"><button type="button" class="eye" data-for="pass"></button></div>
 <p class="hint">A saved password is never shown.</p></div>
 </div>
 <div class="flex flex-wrap items-center gap-4"><button class="btn-primary" id="joinBtn" type="button">Save and connect</button><div id="joinMsg" class="status"></div></div>
@@ -64,7 +64,7 @@
 <p class="hint">The board's own network, which this page is on in demo mode. With a password, only people who know it can join and change the settings, and what's typed here (like your Wi-Fi password) is encrypted on the way. It's never shown anywhere, so keep a note of it: if it's forgotten, the only way back in is resetting the board over USB, which clears all its settings.</p>
 </div>
 <div id="apSet" class="grid gap-5 sm:grid-cols-2" hidden>
-<div><label class="field-label" for="apPass">Password</label><input type="text" id="apPass" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="63" placeholder="8 to 63 characters, no spaces">
+<div><label class="field-label" for="apPass">Password</label><div class="reveal"><input type="password" id="apPass" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="63" placeholder="8 to 63 characters, no spaces"><button type="button" class="eye" data-for="apPass"></button></div>
 <p class="hint" id="apNow"></p></div>
 </div>
 <div class="flex flex-wrap items-center gap-4"><button class="btn-secondary" id="apSetBtn" type="button" hidden>Save password</button><div id="apMsg" class="status"></div></div>
@@ -98,9 +98,12 @@
 </div></section>
 
 <section class="card" id="s-screen" data-save>
-<div class="card-head"><h2>Screen</h2><p>Brightness, and dimming at night.</p></div>
+<div class="card-head"><h2>Screen</h2><p>Brightness, dimming at night, and going dark when it's left alone.</p></div>
 <div class="card-body">
 <div><label class="field-label" for="dayBright">Brightness by day <span id="dayBrightV" class="font-normal text-dim tabular-nums"></span></label><input type="range" id="dayBright" min="10" max="255"></div>
+<div><div class="field-label">Goes dark after</div><div class="seg sm:max-w-md" id="sleep" role="group" aria-label="Goes dark after">
+<button type="button" data-v="1">1 min</button><button type="button" data-v="5">5 min</button><button type="button" data-v="10">10 min</button><button type="button" data-v="30">30 min</button><button type="button" data-v="0">Never</button></div>
+<p class="hint">Untouched, it dims halfway through this, then goes dark. The sound stops while it's dark. A tap wakes it, and that tap does nothing else. Never keeps it on all the time.</p></div>
 <div class="grid gap-5 sm:grid-cols-2">
 <div><label class="field-label" for="dimMode">Dim at night</label>
 <select id="dimMode"><option value="0">Never</option><option value="1">Between these hours</option><option value="2">Sunset to sunrise</option></select></div>
@@ -145,22 +148,26 @@
 </main>
 </div>
 
-<div id="msg" role="status" class="status pointer-events-none fixed bottom-5 left-1/2 z-30 -translate-x-1/2 rounded-full border border-line bg-raised px-4 py-2 shadow-lg"></div>
+<div id="toasts" aria-live="polite" class="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2 px-4 sm:inset-x-auto sm:right-6 sm:items-end"></div>
 
 <script>
 const $=id=>document.getElementById(id);let S={},chosen=null;
 function hourName(h){return h==0?'12am':h<12?h+'am':h==12?'12pm':(h-12)+'pm'}
 for(const id of['dimStart','dimEnd'])for(let h=0;h<24;h++)$(id).add(new Option(hourName(h),h));
-let noteT=null;
-function note(t,tone,ms){clearTimeout(noteT);$('msg').textContent=t;$('msg').dataset.tone=tone||'';if(ms)noteT=setTimeout(()=>note(''),ms)}
+// toasts: a note in the corner that something was saved (or why not), gone after a few seconds
+function toast(t,tone){const box=$('toasts'),d=document.createElement('div');d.className='toast';d.dataset.tone=tone||'ok';d.dataset.hide='';
+  d.innerHTML=(tone=='bad'?ICON_BAD:ICON_OK)+'<span>'+esc(t)+'</span>';box.append(d);
+  while(box.children.length>3)box.firstChild.remove();
+  requestAnimationFrame(()=>requestAnimationFrame(()=>delete d.dataset.hide));  // slides in
+  setTimeout(()=>{d.dataset.hide='';setTimeout(()=>d.remove(),300)},tone=='bad'?6000:3000)}
 // the settings as the page shows them, in the board's own form
 function form(){return{fahrenheit:$('temp').dataset.v=='1',wind:+$('wind').dataset.v,dayBright:+$('dayBright').value,nightBright:+$('nightBright').value,
-    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,
+    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,sleepMin:+($('sleep').dataset.v||0),
     mono:$('mono').checked,sound:$('sound').checked,volume:+$('volume').dataset.v,soundWhenDim:$('soundWhenDim').checked,chime:$('chime').checked}}
 // every setting is saved as it's changed (text and number boxes when you leave them or press Enter, sliders when let go)
-for(const s of document.querySelectorAll('[data-save]'))s.addEventListener('change',e=>{if(e.target.id!='q')saveSoon()});
+for(const s of document.querySelectorAll('[data-save]'))s.addEventListener('change',e=>{if(e.target.id!='q')saveSoon(e.target)});
 function seg(id,v){for(const b of $(id).children)b.setAttribute('aria-pressed',b.dataset.v==v);$(id).dataset.v=v}
-for(const id of['temp','wind','volume'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined){seg(id,e.target.dataset.v);saveSoon()}};
+for(const id of['temp','wind','volume','sleep'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined){seg(id,e.target.dataset.v);saveSoon(e.target)}};
 function showDim(){const m=$('dimMode').value;$('hours').hidden=m!='1';$('dimOpts').hidden=m=='0'}
 $('dimMode').onchange=showDim;
 for(const id of['dayBright','nightBright'])$(id).oninput=()=>$(id+'V').textContent=Math.round($(id).value/2.55)+'%';
@@ -169,7 +176,7 @@ function fill(){
   if(!$('ssid').value)$('ssid').value=S.ssid||'';
   $('apOn').checked=!!S.apPassSet;showAp();
   $('placeNow').textContent=S.place||'No place set';$('tzNow').textContent=S.tzName;$('lat').value=S.lat;$('lon').value=S.lon;
-  seg('temp',S.fahrenheit?1:0);seg('wind',S.wind);seg('volume',S.volume);
+  seg('temp',S.fahrenheit?1:0);seg('wind',S.wind);seg('volume',S.volume);seg('sleep',S.sleepMin||0);
   for(const id of['dayBright','nightBright']){$(id).value=S[id];$(id).oninput()}
   $('dimMode').value=S.dimMode;$('dimStart').value=S.dimStart;$('dimEnd').value=S.dimEnd;$('fadeMinutes').value=S.fadeMinutes;
   for(const id of['mono','sound','soundWhenDim','chime'])$(id).checked=S[id];showDim();
@@ -187,14 +194,15 @@ $('scanBtn').onclick=async()=>{
   $('scanBtn').textContent='Find networks';$('scanBtn').disabled=false};
 $('joinBtn').onclick=async()=>{
   const ssid=$('ssid').value.trim();if(!ssid){$('joinMsg').textContent='Choose a network first';return}
-  await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,pass:$('pass').value})});
-  $('pass').value='';S.ssid=ssid;S.passSaved=true;fill();status(true)};
+  let r;try{r=await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,pass:$('pass').value})})}catch(e){}
+  if(!r||!r.ok){toast('Wi-Fi not saved: the board didn\'t answer','bad');return}
+  toast('Wi-Fi saved: connecting to '+ssid);$('pass').value='';S.ssid=ssid;S.passSaved=true;fill();status(true)};
 async function setAp(pass){const m=$('apMsg');
   if(pass&&!/^[\x21-\x7e]{8,63}$/.test(pass)){m.dataset.tone='bad';m.textContent='8 to 63 letters, digits or symbols, no spaces';return}
   const r=await fetch('/api/appass',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pass})});
-  if(!r.ok){m.dataset.tone='bad';m.textContent='Not saved: '+await r.text();return}
-  $('apPass').value='';S.apPassSet=!!pass;fill();m.dataset.tone='ok';
-  m.textContent=pass?'Saved. The network restarts now: join weather32 again with the new password, then reload this page':'Removed. The network restarts now as an open network: join weather32 again, then reload this page'}
+  if(!r.ok){toast('Password not saved: '+await r.text(),'bad');return}
+  $('apPass').value='';m.textContent='';S.apPassSet=!!pass;fill();
+  toast(pass?'Password saved. weather32 restarts: join it again with the new password, then reload this page':'Password removed. weather32 restarts as an open network: join it again, then reload this page')}
 // the switch: on shows the password box (nothing changes until it's saved); off makes the network open again
 function showAp(){const on=$('apOn').checked;$('apSet').hidden=$('apSetBtn').hidden=!on;
   $('apNow').textContent=S.apPassSet?'A password is set. Type a new one to change it.':'Not set yet: the network stays open until you save one.';
@@ -214,11 +222,13 @@ $('findBtn').onclick=async()=>{
   if(!r.ok){$('placeMsg').dataset.tone='bad';$('placeMsg').textContent=r.status==503?'Searching needs the internet: connect the board to Wi-Fi first (or type the latitude and longitude)':'Search failed';return}
   const list=await r.json();$('placeMsg').textContent=list.length?'Choose one:':'Nothing found';$('places').innerHTML='';
   for(const p of list){const d=document.createElement('div');d.innerHTML='<span class="font-medium">'+esc(p.name)+'</span><span class="text-xs text-dim">'+esc(p.timezone)+'</span>';
-    d.onclick=()=>{chosen=p;$('placeNow').textContent=p.name;$('tzNow').textContent=p.timezone;$('lat').value=p.lat;$('lon').value=p.lon;$('places').hidden=true;$('placeMsg').textContent='';saveSoon()};$('places').append(d)}
+    d.onclick=()=>{chosen=p;$('placeNow').textContent=p.name;$('tzNow').textContent=p.timezone;$('lat').value=p.lat;$('lon').value=p.lon;$('places').hidden=true;$('placeMsg').textContent='';saveSoon(d)};$('places').append(d)}
   $('places').hidden=!list.length};
 $('q').onkeydown=e=>{if(e.key=='Enter')$('findBtn').onclick()};
-let saveT=null;
-function saveSoon(){clearTimeout(saveT);saveT=setTimeout(save,250)}  // (a few changes at once: one save)
+let saveT=null,saveWhat='Settings';
+function saveSoon(el){  // (a few changes at once: one save); the toast names the section, e.g. "Screen saved"
+  const h=el&&el.closest('section')&&el.closest('section').querySelector('h2');saveWhat=h?h.textContent:'Settings';
+  clearTimeout(saveT);saveT=setTimeout(save,250)}
 async function save(){
   const b=form();
   if(chosen){b.place=chosen.name;b.tzName=chosen.timezone}
@@ -226,10 +236,11 @@ async function save(){
   if(la!=S.lat||lo!=S.lon||chosen){b.lat=la;b.lon=lo;if(!chosen)b.place=la+', '+lo}
   let r;
   try{r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})}
-  catch(e){note('Not saved: the board didn\'t answer','bad');return}
-  if(!r.ok){note('Not saved: '+await r.text(),'bad');return}
+  catch(e){toast(saveWhat+' not saved: the board didn\'t answer','bad');return}
+  if(!r.ok){toast(saveWhat+' not saved: '+await r.text(),'bad');  // back to what the board has, so the next save isn't refused too
+    if(b.lat!==undefined){$('lat').value=S.lat;$('lon').value=S.lon;$('placeNow').textContent=S.place;$('tzNow').textContent=S.tzName;chosen=null}return}
   Object.assign(S,b);chosen=null;  // what the board has now (without reloading, which could undo typing in progress)
-  $('placeNow').textContent=S.place;note('Saved','ok',2500)}
+  $('placeNow').textContent=S.place;toast(saveWhat+' saved')}
 let fwPoll=null;
 async function fw(check){
   const r=await(await fetch('/api/update'+(check?'?check=1':''))).json();const m=$('fwMsg');
@@ -253,7 +264,9 @@ function sndShow(playing){
   clearTimeout(sndPoll);if(playing>=0)sndPoll=setTimeout(sndGet,1000)}
 async function sndGet(){const r=await(await fetch('/api/sounds')).json();sndShow(r.playing)}
 async function sndPost(b){const r=await fetch('/api/sounds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-  if(!r.ok){note(await r.text(),'bad');return}sndGet()}
+  if(!r.ok){toast(await r.text(),'bad');return}sndGet()}
+const ICON_OK='<svg viewBox="0 0 20 20" fill="currentColor" class="mt-0.5 size-4 shrink-0 text-ok"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-8 8a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L8 12.6l7.3-7.3a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>',
+  ICON_BAD='<svg viewBox="0 0 20 20" fill="currentColor" class="mt-0.5 size-4 shrink-0 text-bad"><path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM9 6a1 1 0 0 1 2 0v4a1 1 0 1 1-2 0V6zm1 8.5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z" clip-rule="evenodd"/></svg>';
 const ICON_PLAY='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><path d="M6 4.5v11l9-5.5z"/></svg>',
   ICON_STOP='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><rect x="5" y="5" width="10" height="10" rx="1.5"/></svg>';
 (async()=>{const r=await(await fetch('/api/sounds')).json();sndList=r.list;const groups={};
@@ -273,4 +286,11 @@ function mark(){let cur=links[0];for(const a of links)if($(a.hash.slice(1)).getB
   for(const a of links)a.setAttribute('aria-current',a==cur)}
 addEventListener('scroll',mark,{passive:true});addEventListener('resize',mark);mark();
 load();fw(true);
+// the eye beside a password box: shows what's typed, or hides it again
+const EYE='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+  EYE_OFF='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>';
+for(const b of document.querySelectorAll('.eye')){const box=document.getElementById(b.dataset.for);
+  const show=on=>{box.type=on?'text':'password';b.innerHTML=on?EYE_OFF:EYE;const l=on?'Hide password':'Show password';
+    b.setAttribute('aria-label',l);b.title=l;b.setAttribute('aria-pressed',on)};
+  show(false);b.onclick=()=>{show(box.type=='password');box.focus()}}
 </script></body></html>

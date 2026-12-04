@@ -126,6 +126,8 @@ the page can be reached on the board's home network address too.
 - When it dims: **Brightness at night** (how dim it gets), **Fade over** (0-120 minutes: it fades down over this time
   from the start of the night, and back up so it's fully bright when the night ends), and **Black and white when dim**.
 - Touching the screen while it's dimmed wakes it fully for 2 minutes. Demo mode never dims.
+- **Goes dark after:** 1, 5, 10 or 30 minutes untouched, or Never (the default). It dims halfway through, then goes
+  dark and silent. A tap wakes it, and that tap does nothing else (it doesn't change the volume).
 
 **Sound**
 - **Sound on**, and **Volume**: Low, Medium or High. These are the same settings the screen changes (a tap steps the
@@ -145,8 +147,9 @@ the page can be reached on the board's home network address too.
   before, which it keeps in its other firmware slot.
 
 Location, Units, Screen and Sound settings are saved as you change them, with no Save button: sliders when you let
-go, typed boxes when you leave them or press Enter. They take effect straight away. "Saved" shows briefly at the bottom,
-or why not (for example a latitude out of range).
+go, typed boxes when you leave them or press Enter. They take effect straight away. A note pops up in the corner to say
+so ("Screen saved"), or why not (for example a latitude out of range, which then goes back to the saved one). Saving
+Wi-Fi and the settings network's password pop one up too.
 
 ### Defaults
 

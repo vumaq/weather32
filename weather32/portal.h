@@ -75,6 +75,7 @@ void handleSettingsGet() {
   d["dimStart"] = cfg.dimStart;
   d["dimEnd"] = cfg.dimEnd;
   d["fadeMinutes"] = cfg.fadeMinutes;
+  d["sleepMin"] = sleepMin;
   d["mono"] = cfg.mono;
   d["sound"] = cfg.sound;
   d["volume"] = cfg.volume;
@@ -123,6 +124,7 @@ void handleSettingsPost() {
   if (in["dimStart"].is<int>()) s.dimStart = constrain((int)in["dimStart"], 0, 23);
   if (in["dimEnd"].is<int>()) s.dimEnd = constrain((int)in["dimEnd"], 0, 23);
   if (in["fadeMinutes"].is<int>()) s.fadeMinutes = constrain((int)in["fadeMinutes"], 0, 120);
+  if (in["sleepMin"].is<int>() && validSleep(in["sleepMin"])) saveSleep(in["sleepMin"]);
   if (in["mono"].is<bool>()) s.mono = in["mono"];
   if (in["sound"].is<bool>()) s.sound = in["sound"];
   if (in["volume"].is<int>()) s.volume = constrain((int)in["volume"], 0, 2);

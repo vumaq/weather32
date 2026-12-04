@@ -76,6 +76,21 @@ void saveApPass(const char *p) {
   store.putString("appass", apPass);
 }
 
+// goes dark after this many minutes untouched (0: never); a touch then only wakes it. Kept on its own, not in
+// Settings, so boards from before keep their settings
+uint8_t sleepMin = 0;
+static const uint8_t SLEEP_CHOICES[] = {1, 5, 10, 30, 0};
+bool validSleep(int m) {
+  for (uint8_t c : SLEEP_CHOICES)
+    if (m == c) return true;
+  return false;
+}
+void saveSleep(uint8_t m) {
+  if (m == sleepMin) return;
+  sleepMin = m;
+  store.putUChar("sleepmin", m);
+}
+
 void loadSettings() {
   store.begin("weather32");
   cfg = defaults();
@@ -90,6 +105,8 @@ void loadSettings() {
   cfg.volume = min<uint8_t>(cfg.volume, 2);
   store.getString("appass", apPass, sizeof apPass);
   if (apPass[0] && !validApPass(apPass)) apPass[0] = 0;
+  sleepMin = store.getUChar("sleepmin", 0);
+  if (!validSleep(sleepMin)) sleepMin = 0;
 }
 
 // writing to flash stalls the screen for a moment, so changes are kept a few seconds after the last one

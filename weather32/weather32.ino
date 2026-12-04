@@ -545,6 +545,8 @@ bool fetchWeather(Weather &w) {
 enum NetState { NS_WIFI, NS_NO_SSID, NS_JOIN_FAILED, NS_TIME, NS_FETCH, NS_FETCH_FAILED };
 volatile int netState = NS_WIFI;
 volatile bool refetchWeather = false;  // a new place or units from the settings page
+uint32_t lastTouchAt = 0;  // for going dark when left alone (sleepMin)
+bool asleep = false;       // gone dark: a touch only wakes it (set by updateMode)
 float dimNow = 0;  // 0 day .. 1 fully dimmed for the night (set by updateMode)
 const int WIFI_X = -1, WIFI_SEEK = 100;  // drawWifiBars: refused/missing, connecting
 int previewLoad = -1;  // serial "L<n>": show the loading screen with message n (-1 off)
@@ -1724,7 +1726,7 @@ void drawScreen() {
     audio::wantRain = rainLv;
     audio::wantWind = constrain((kmh - 15) / 40, 0.0f, 1.0f);
     bool updating = updater::state == updater::INSTALLING || updater::state == updater::DONE;
-    audio::quiet = !cfg.sound || loading || updating || (!cfg.soundWhenDim && dimNow > 0);
+    audio::quiet = !cfg.sound || loading || updating || asleep || (!cfg.soundWhenDim && dimNow > 0);  // (dark when left alone: always quiet)
     if (audio::sampling()) {  // the settings page is playing one sound on its own
       audio::wantRain = audio::sampleRain >= 0 ? 0.2f + 0.25f * audio::sampleRain : 0;  // where that loop is loudest
       audio::wantWind = audio::sampleWind ? 1 : 0;
@@ -1940,12 +1942,14 @@ void pollTouch() {
     if (!downSince) {
       downSince = millis();
       // dimmed for the night: a touch only wakes it (so the sound isn't changed in the dark)
-      waking = dimNow > 0 && (long)(millis() - wakeUntil) > 0;
-      if (waking) {
-        wakeUntil = millis() + WAKE_MS;
-        USBSerial.println("touch: awake");
-      }
+      // gone dark when left alone: the same
+      bool wasAsleep = asleep || (sleepMin && !demoMode && millis() - lastTouchAt >= sleepMin * 30000UL);  // (or dimming)
+      waking = wasAsleep || (dimNow > 0 && (long)(millis() - wakeUntil) > 0);
+      asleep = false;
+      if (waking && !wasAsleep) wakeUntil = millis() + WAKE_MS;
+      if (waking) USBSerial.println("touch: awake");
     }
+    lastTouchAt = millis();
     if (!held && !waking && millis() - downSince >= HOLD_MS) {  // hold: sound off / on
       held = true;
       setSound(!cfg.sound, cfg.volume);
@@ -1984,6 +1988,13 @@ void updateMode() {
   uint32_t since = demoHoldSince;
   if (demoMode) b = 255;
   else if (since) b = max(1, (int)lroundf(b * (1 - 0.8f * min(1.0f, (float)max(0L, (long)(millis() - since)) / DEMO_HOLD_MS))));
+  // left alone for sleepMin: dims to a fifth halfway through, then goes dark (not in demo mode)
+  uint32_t idle = millis() - lastTouchAt, sleepMs = sleepMin * 60000UL;
+  bool wasAsleep = asleep;
+  asleep = sleepMs && !demoMode && idle >= sleepMs;
+  if (asleep) b = 0;
+  else if (sleepMs && !demoMode && idle >= sleepMs / 2) b = max(1, b / 5);
+  if (asleep != wasAsleep) USBSerial.println(asleep ? "screen: dark (left alone)" : "screen: on");
   wantBrightness = b;
 }
 
