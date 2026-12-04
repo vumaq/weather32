@@ -34,8 +34,8 @@ Local weather at a glance on the **Waveshare ESP32-S3-Touch-AMOLED-1.8**, in a 3
   (and let go before 3) to turn the sound off or on (a falling pair when it goes off). The speaker in the top bar
   shows which (an ✕ when off). Kept over a restart
 - **Demo mode and settings:** hold a finger on the screen for 3 seconds, any time, and it steps through the weather
-  and times of day, 8 seconds each (or holds one, picked on the settings page), and opens its settings page. Until a
-  phone joins, a card in big type shows how: join the board's own Wi-Fi network `weather32` with the password shown
+  and times of day, 8 seconds each (or holds one, picked on the settings page), and opens its settings page. Until the
+  settings page is opened, a screen of its own in big type shows how (no demo behind it): join the board's own Wi-Fi network `weather32` with the password shown
   (each board makes up its own), then open http://192.168.4.1. A tap leaves demo mode
 - Smooth animation: double-buffered, drawing on one core while the other streams frames to the panel over DMA
   (about 50 fps with rain); only the parts the effects touched are redrawn each frame
@@ -69,7 +69,7 @@ compiling in and settings survive a restart and new firmware.
    after the `X` serial command) says to do this. (If the screen is dimmed for the night or dark, the first touch
    only wakes it: then hold.)
 2. On a phone or laptop, join the Wi-Fi network **`weather32`** with the password the screen shows. Each board makes
-   up its own (8 lowercase letters and digits, none that look alike); the card showing it goes once a phone joins.
+   up its own (8 lowercase letters and digits, none that look alike); that screen gives way to the demo once the settings page is opened, and stays that way until you tap.
 3. The settings page usually opens by itself. If it doesn't, open **http://192.168.4.1** in a browser (type the
    `http://`). If the phone says the network has no internet, choose to stay connected; it only serves this page.
 4. When you're done, tap the screen. It restarts out of demo mode, and the `weather32` network and the page go away;
@@ -101,8 +101,9 @@ the page can be reached on the board's home network address too.
   goes over the air unencrypted. Turn it on, type a password (8 to 63 letters, digits or symbols, no spaces) and
   **Save password**: the network restarts, and from then on joining `weather32` asks for it. Turning the switch off
   makes it open again. It's on from the start: each board makes up its own password, and demo mode's screen shows
-  that one. A password typed here isn't shown (the screen says "the one you set"), so keep a note of it: if it's
-  forgotten, the only way back in is the `X` serial command over USB, which resets every setting.
+  that one. A password typed here isn't shown (the screen says "Password hidden: re-flash to reset"), so
+  keep a note of it: if it's forgotten, flashing the board over USB replaces it with a new one of its own, which
+  the screen shows. The other settings stay, and an update over Wi-Fi doesn't do this.
 
 **Location**
 - The current place and its time zone.

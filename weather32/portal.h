@@ -29,6 +29,7 @@ namespace portal {
 WebServer server(80);
 DNSServer dns;
 bool on = false;
+volatile bool pageOpened = false;  // the settings page has been opened (on a phone): the screen shows the demo
 volatile uint32_t restartAt = 0;  // Wi-Fi set from the page and joined: the board restarts then (loop())
 bool joinFromPage = false;        // (demo mode's own join as it starts doesn't restart it)
 volatile int joinState = 0;  // 0 none, 1 connecting, 2 connected, 3 failed
@@ -375,6 +376,7 @@ void begin() {
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   dns.start(53, "*", PORTAL_IP);
   server.on("/", HTTP_GET, [] {
+    pageOpened = true;  // the settings screen gives way to the demo, for good (until demo mode ends)
     server.sendHeader("Cache-Control", "no-store");
     server.sendHeader("Content-Encoding", "gzip");
     server.send_P(200, "text/html", (const char *)PAGE_GZ, sizeof PAGE_GZ);

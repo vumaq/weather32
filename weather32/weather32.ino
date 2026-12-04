@@ -18,6 +18,7 @@
 //   N / D / E / A    preview night / day / evening (dusk) / automatic
 //   M                toggle the overnight dim black-and-white mode, to preview it
 //   S                send a screenshot (see tools/screenshot.py)
+#include "esp_app_desc.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <WiFi.h>
@@ -311,7 +312,6 @@ int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
 // demo mode: a 3 s hold on the screen, any time; cycles through the weather and times of day, with the settings
 // page on its own Wi-Fi network. A tap ends it
 bool demoMode = false;
-volatile int portalPhones = 0;  // phones on demo mode's network (checked once a second): none, it shows the settings card
 volatile int demoPick = -1;  // -1 cycles through them all; otherwise the one DEMO[] step to show (settings page)
 const uint32_t DEMO_STEP_MS = 8000;
 const uint32_t DEMO_HOLD_MS = 3000;    // a hold this long starts demo mode
@@ -571,7 +571,6 @@ void netTask(void *) {
       continue;
     }
     lastTick = millis();
-    portalPhones = portal::on ? WiFi.softAPgetStationNum() : 0;
     if (refetchWeather) {  // a new place or units: fetch now
       refetchWeather = false;
       fetched = false;
@@ -1396,7 +1395,7 @@ int drawTemp(const AAFont &f, float t, int x, int baseline, uint16_t c, Align a)
   return drawTextS(f, b, x, baseline, c, a);
 }
 
-// demo mode, until a phone joins its network: a screen of its own saying how to reach the settings page, in big
+// demo mode, until the settings page is opened: a screen of its own saying how to reach the settings page, in big
 // type (the weather previews show once a phone is on it)
 void drawSettingsScreen() {
   static uint32_t last = 0;
@@ -1418,8 +1417,10 @@ void drawSettingsScreen() {
   const int y = 10, h = H - 20;
   drawText(fBody, "Join the Wi-Fi network", cx, y + 30, dim, CENTER);
   big(PORTAL_SSID, y + 82, acc);
-  drawText(fBody, apPass[0] ? "Password" : "with no password", cx, y + 126, dim, CENTER);
-  if (apPass[0]) big(apPassMade ? apPass : "the one you set", y + 178, C_WHITE);  // one typed on the page isn't shown
+  // one typed on the page isn't shown: a USB flash replaces it with a new one of the board's own (flashCheck)
+  drawText(fBody, !apPass[0] ? "with no password" : apPassMade ? "Password" : "Password hidden: re-flash to reset", cx, y + 126,
+           dim, CENTER);
+  if (apPass[0]) big(apPassMade ? apPass : "-", y + 178, C_WHITE);
   drawText(fBody, "then open", cx, apPass[0] ? y + 222 : y + 180, dim, CENTER);
   big("192.168.4.1", apPass[0] ? y + 274 : y + 232, acc);
   drawText(fBody, "Tap to close", cx, y + h - 8, rgb(100, 115, 140), CENTER);
@@ -1686,7 +1687,7 @@ uint32_t tCopy = 0, tFx = 0, tComp = 0, tWait = 0;  // profiling, microseconds
 static float rayS = 0;  // the light shafts' strength, easing to where it's going
 
 void drawScreen() {
-  if (demoMode && portalPhones == 0) {
+  if (demoMode && !portal::pageOpened) {  // until the page is opened: the settings screen, with no demo behind it
     drawSettingsScreen();
     return;
   }
@@ -2164,11 +2165,30 @@ bool i2cPresent(uint8_t addr) {
   return Wire.endTransmission() == 0;
 }
 
+// at start-up: firmware flashed over USB (a new build, not an update over Wi-Fi, which starts "on trial" in
+// updater.h) replaces a setup network password typed on the page with a new one of the board's own, which the
+// screen shows. So a forgotten password needs only a re-flash, not a reset of every setting
+void flashCheck() {
+  char h[17] = "";
+  esp_app_get_elf_sha256(h, sizeof h);
+  if (store.getString("fwhash", "") == h) return;
+  Preferences p;
+  p.begin("w32fw", true);
+  bool overWifi = p.getBool("trial", false);
+  p.end();
+  store.putString("fwhash", h);
+  if (!overWifi && apPass[0] && !apPassMade) {
+    newApPass();
+    USBSerial.println("setup network: flashed over USB, so a new password of its own");
+  }
+}
+
 void setup() {
   USBSerial.begin(115200);
   USBSerial.setTxTimeoutMs(0);  // never wait on USB output: with the port closed each print would stall the drawing
   updater::bootCheck();  // before anything that could crash
   loadSettings();
+  flashCheck();
   // (no Wi-Fi saved yet: the screen says to hold it for the settings)
   setenv("TZ", cfg.tz, 1);
   tzset();
