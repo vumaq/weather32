@@ -2260,15 +2260,20 @@ void loop() {
     static uint32_t stepAt = 0;
     static int step = -1;
     int pick = demoPick;
+    // on Wi-Fi with a forecast: the real weather, as normal (the settings page is still there). The demo cycles only
+    // without one, or shows the one picked on the settings page
+    bool real = wifiUp && weather.ok;
     if (pick >= 0) {  // one chosen on the settings page
       step = pick;
       stepAt = millis();
+    } else if (real) {
+      step = -1;
     } else if (step < 0 || millis() - stepAt >= DEMO_STEP_MS) {
       step = (step + 1) % N_DEMO;
       stepAt = millis();
     }
-    previewCode = DEMO[step][0];
-    previewDay = DEMO[step][1];
+    previewCode = step >= 0 ? DEMO[step][0] : -2;
+    previewDay = step >= 0 ? DEMO[step][1] : -1;
   }
 
   uint32_t t0 = micros();

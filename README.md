@@ -81,10 +81,10 @@ the page can be reached on the board's home network address too.
 ### What's on it
 
 **Show**
-- What the screen shows while in demo mode: **All** (each condition in turn, 8 seconds each, as it starts), or one
-  of the 16 conditions held on screen, such as Thunderstorm, night or Fog, day, to look at it (and listen to it)
-  for as long as you like. It changes straight away, with no Save needed, and isn't kept: demo mode always starts
-  with All.
+- What the screen shows once the page is open: **Your weather now** (the real forecast, as normal; with no Wi-Fi
+  or forecast, each condition in turn, 8 seconds each), or one of the 15 conditions held on screen, such as
+  Thunderstorm, night or Fog, day, to look at it (and listen to it) for as long as you like. It changes straight
+  away, with no Save needed, and isn't kept: demo mode always starts with Your weather now.
 
 **Wi-Fi**
 - The saved network's name, and whether a password is saved.
