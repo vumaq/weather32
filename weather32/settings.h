@@ -71,9 +71,12 @@ bool validApPass(const char *p) {
     if (*p < 0x21 || *p > 0x7E) return false;  // letters, digits and symbols: easy to type on a phone
   return true;
 }
-void saveApPass(const char *p) {
+bool apPassMade = false;  // the board made the password up (newApPass): the screen shows it. One typed on the page it doesn't
+void saveApPass(const char *p, bool made = false) {
   strlcpy(apPass, p, sizeof apPass);
+  apPassMade = made;
   store.putString("appass", apPass);
+  store.putBool("apmade", made);
 }
 // a new password for it: 8 random lowercase letters and digits, leaving out the ones that are easily mixed up
 // (0 o, 1 l i), for typing on a phone from what the screen shows. A new board makes up its own
@@ -82,7 +85,7 @@ void newApPass() {
   char p[9];
   for (int i = 0; i < 8; i++) p[i] = AP_PASS_CHARS[esp_random() % (sizeof AP_PASS_CHARS - 1)];
   p[8] = 0;
-  saveApPass(p);
+  saveApPass(p, true);
 }
 
 // goes dark after this many minutes untouched (0: never); a touch then only wakes it. Kept on its own, not in
@@ -115,6 +118,11 @@ void loadSettings() {
   if (!store.isKey("appass")) newApPass();  // a new board: a password of its own (demo mode shows it)
   store.getString("appass", apPass, sizeof apPass);
   if (apPass[0] && !validApPass(apPass)) apPass[0] = 0;
+  if (store.isKey("apmade")) apPassMade = store.getBool("apmade", false);
+  else {  // (from before this was kept) one of its own is 8 of AP_PASS_CHARS
+    apPassMade = strlen(apPass) == 8;
+    for (const char *c = apPass; *c; c++) apPassMade &= strchr(AP_PASS_CHARS, *c) != nullptr;
+  }
   sleepMin = store.getUChar("sleepmin", 0);
   if (!validSleep(sleepMin)) sleepMin = 0;
 }

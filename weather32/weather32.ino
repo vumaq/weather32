@@ -1419,7 +1419,7 @@ void drawSettingsScreen() {
   drawText(fBody, "Join the Wi-Fi network", cx, y + 30, dim, CENTER);
   big(PORTAL_SSID, y + 82, acc);
   drawText(fBody, apPass[0] ? "Password" : "with no password", cx, y + 126, dim, CENTER);
-  if (apPass[0]) big(apPass, y + 178, C_WHITE);
+  if (apPass[0]) big(apPassMade ? apPass : "the one you set", y + 178, C_WHITE);  // one typed on the page isn't shown
   drawText(fBody, "then open", cx, apPass[0] ? y + 222 : y + 180, dim, CENTER);
   big("192.168.4.1", apPass[0] ? y + 274 : y + 232, acc);
   drawText(fBody, "Tap to close", cx, y + h - 8, rgb(100, 115, 140), CENTER);

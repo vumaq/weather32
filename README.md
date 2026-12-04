@@ -100,8 +100,9 @@ the page can be reached on the board's home network address too.
   nearby can join it while the board is in demo mode, and what's typed on this page, your Wi-Fi password included,
   goes over the air unencrypted. Turn it on, type a password (8 to 63 letters, digits or symbols, no spaces) and
   **Save password**: the network restarts, and from then on joining `weather32` asks for it. Turning the switch off
-  makes it open again. It's on from the start: each board makes up its own password, and demo mode's card shows
-  it on the screen (a password typed here shows there too), so there's nothing to remember.
+  makes it open again. It's on from the start: each board makes up its own password, and demo mode's screen shows
+  that one. A password typed here isn't shown (the screen says "the one you set"), so keep a note of it: if it's
+  forgotten, the only way back in is the `X` serial command over USB, which resets every setting.
 
 **Location**
 - The current place and its time zone.
