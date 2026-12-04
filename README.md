@@ -92,7 +92,8 @@ the page can be reached on the board's home network address too.
   they need a password. Tap one to fill in its name, or type the name.
 - **Password**, then **Save and connect**. This is saved straight away (separately from the Save button) and the
   board tries to join: the page shows Connecting, then Connected, or "Couldn't join" if the name or password is wrong
-  or the network isn't in range (it gives up after 20 seconds).
+  or the network isn't in range (it gives up after 20 seconds). Once it's connected, the board restarts a few
+  seconds later, out of demo mode, and shows your weather.
 - The password is kept on the board but never shown or sent back out, not even to this page. To change it, or to join
   the same network again, type it again. Only 2.4 GHz networks work (the ESP32-S3 has no 5 GHz radio).
 - **Require a password to join weather32**: a switch for the board's own settings network. Without a password, anyone

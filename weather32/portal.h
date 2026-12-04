@@ -29,6 +29,8 @@ namespace portal {
 WebServer server(80);
 DNSServer dns;
 bool on = false;
+volatile uint32_t restartAt = 0;  // Wi-Fi set from the page and joined: the board restarts then (loop())
+bool joinFromPage = false;        // (demo mode's own join as it starts doesn't restart it)
 volatile int joinState = 0;  // 0 none, 1 connecting, 2 connected, 3 failed
 uint32_t joinSince = 0;
 uint32_t restartApAt = 0;  // a new password for the settings network: restart it then (after the page's answer)
@@ -190,6 +192,7 @@ void handleWifi() {
   saveSoon(500);
   server.send(200, "text/plain", "ok");
   join();
+  joinFromPage = true;
 }
 
 // the settings network's own password: {"pass": "..."} sets it, {"pass": ""} makes it open again
@@ -413,7 +416,13 @@ void poll() {
   // network hop channels and drop phones)
   if (joinState == 1) {
     wl_status_t st = WiFi.status();
-    if (st == WL_CONNECTED) joinState = 2;
+    if (st == WL_CONNECTED) {
+      joinState = 2;
+      if (joinFromPage) {  // joined: restart out of demo mode once the page has said so
+        restartAt = millis() + 4000 | 1;
+        USBSerial.println("portal: joined, restarting in 4 s");
+      }
+    }
     else if (st == WL_CONNECT_FAILED || st == WL_NO_SSID_AVAIL || millis() - joinSince > 20000) {
       joinState = 3;
       WiFi.disconnect(false);

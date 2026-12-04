@@ -212,7 +212,7 @@ $('apSetBtn').onclick=()=>{const p=$('apPass').value;if(!p){$('apMsg').dataset.t
 let polling=false;
 async function status(watch){const r=await(await fetch('/api/status')).json();const m=$('joinMsg');
   m.dataset.tone=r.state=='connected'?'ok':r.state=='failed'?'bad':'';
-  m.textContent=r.state=='connected'?'Connected to '+r.ssid:r.state=='connecting'?'Connecting to '+r.ssid+'...':r.state=='failed'?'Couldn\'t join '+r.ssid+': check the name and password':'';
+  m.textContent=r.state=='connected'?'Connected to '+r.ssid+'. weather32 restarts now and shows your weather':r.state=='connecting'?'Connecting to '+r.ssid+'...':r.state=='failed'?'Couldn\'t join '+r.ssid+': check the name and password':'';
   $('netPill').dataset.tone=r.state=='connected'?'ok':r.state=='failed'?'bad':r.state=='connecting'?'busy':'';
   $('netText').textContent=r.state=='connected'?'Online':r.state=='connecting'?'Connecting':'Offline';
   if((watch||r.state=='connecting')&&!polling&&r.state!='connected'&&r.state!='failed'){polling=true;setTimeout(()=>{polling=false;status(true)},1500)}}

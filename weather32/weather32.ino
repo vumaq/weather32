@@ -2228,6 +2228,12 @@ void loop() {
   }
   pollTouch();
   saveIfDue();
+  if (portal::restartAt && (long)(millis() - portal::restartAt) >= 0) {  // Wi-Fi set and joined: start afresh on it
+    if (saveAt) saveAt = millis() | 1, saveIfDue();
+    USBSerial.println("restarting (Wi-Fi set)");
+    delay(100);
+    ESP.restart();
+  }
   updater::confirmWhenRunning();
   updateMode();
   if (demoMode) {  // next condition every few seconds
