@@ -17,7 +17,7 @@
 //   W                back to the real weather
 //   N / D / E / A    preview night / day / evening (dusk) / automatic
 //   M                toggle the overnight dim black-and-white mode, to preview it
-//   S                send a screenshot (see tools/screenshot.py)
+//   S                send a screenshot (see uiFramework32/tools/screenshot.py)
 //   H<ms>            touch the screen for that long: a tap (H100), or the 3 s hold that opens the settings (H3500)
 #include "esp_app_desc.h"
 #include <Arduino.h>
@@ -32,9 +32,8 @@
 #include "esp_heap_caps.h"
 #include "driver/spi_master.h"
 #include "HWCDC.h"
-#include "Arduino_GFX_Library.h"
 #include "SensorPCF85063.hpp"
-#include "pin_config.h"
+#include <ui32_panel.h>  // uiFramework32: the screen, its pins and the frame buffers
 #include "audio.h"
 #include "types.h"
 #include "settings.h"  // kept on the board; changed from the settings page in demo mode
@@ -47,46 +46,33 @@ static const int NIGHT_START = 22, NIGHT_END = 7;  // overnight low window, loca
 static const uint32_t WEATHER_EVERY_MS = 15UL * 60 * 1000;
 static const uint32_t WAKE_MS = 2UL * 60 * 1000;  // long press wakes it this long
 static const uint32_t HOLD_MS = 900;              // how long counts as a long press
-#ifndef QSPI_HZ
-#define QSPI_HZ 40000000                          // display link speed
-#endif
 
-static const uint8_t TOUCH_FT3168 = 0x38;  // original board
-static const uint8_t TOUCH_CST820 = 0x15;  // V2 board
-
-// landscape screen
-static const int W = LCD_HEIGHT, H = LCD_WIDTH;  // 448 x 368
-static const int NW = LCD_WIDTH;                 // native row length (portrait panel)
+// the screen (uiFramework32's ui32_panel.h): landscape, 448 x 368, double buffered
+using ui32::W;
+using ui32::H;
+using ui32::NW;
+using ui32::fb;
+using ui32::fbOut;
+using ui32::idx;
+using ui32::mix;
+using ui32::rgb;
+using ui32::present;
+using ui32::monoFrame;
+using ui32::wantBrightness;
+using ui32::framesSent;
+using ui32::flushUsTotal;
 static const int PAD = 36;
 static const uint16_t C_WHITE = 0xFFFF;
 
 HWCDC USBSerial;
 SensorPCF85063 rtc;
-// shared: the library only sets the panel up; frames go through our own pipelined sender below
-Arduino_DataBus *bus = new Arduino_ESP32QSPI(LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3, true);
-Arduino_OLED *display = nullptr;  // SH8601 / CO5300
 
-// ---- colour helpers ---------------------------------------------------------------
-static inline uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
-
-// mix src over dst, a = 0..255
-static inline uint16_t mix(uint16_t dst, uint16_t src, uint32_t a) {
-  uint32_t a5 = (a + 4) >> 3;  // 0..32
-  uint32_t fg = src, bg = dst;
-  fg = (fg | fg << 16) & 0x07E0F81F;
-  bg = (bg | bg << 16) & 0x07E0F81F;
-  bg += (((fg - bg) * a5) >> 5);
-  bg &= 0x07E0F81F;
-  return (uint16_t)(bg | bg >> 16);
-}
 
 // ---- frame buffers (double buffered) ----------------------------------------------
 // Core 1 draws the next frame while core 0 sends the finished one to the panel.
 // We draw straight into the buffers in landscape coordinates; the panel is portrait, so
 // landscape (x, y) lives at native row (W-1-x), column y  (same mapping as GFX rotation 3).
 uint16_t *fbA = nullptr;    // the two frame buffers
-uint16_t *fb = nullptr;     // being drawn
-uint16_t *fbOut = nullptr;  // being sent / last sent
 uint16_t *sky = nullptr;    // background for the current weather, rebuilt when it changes
 uint16_t *skyTo = nullptr;  // a new sky is built here, then dissolved into sky
 const uint32_t SKY_FADE_MS = 1500;
@@ -102,15 +88,9 @@ static const int TS = 16, TILES_X = (LCD_HEIGHT + TS - 1) / TS, TILES_Y = (LCD_W
 uint8_t dirtyMap[2][TILES_X * TILES_Y];
 bool fullDirty[2] = {true, true};
 uint8_t *dirty = dirtyMap[0];  // map for fb
-SemaphoreHandle_t bufferFree, frameReady;
-uint16_t *volatile frameToSend = nullptr;
-volatile bool monoFrame = false;
-volatile int wantBrightness = 255;
-volatile uint32_t framesSent = 0, flushUsTotal = 0;
 
-static inline size_t idx(int x, int y) { return (size_t)(W - 1 - x) * NW + y; }
 static inline uint16_t *px(uint16_t *buf, int x, int y) { return buf + idx(x, y); }
-static inline void blend(int x, int y, uint16_t c, uint32_t a) {
+inline void blend(int x, int y, uint16_t c, uint32_t a) {
   if (fgMode) {  // "over" compositing onto the transparent foreground layer
     if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H || !a) return;
     size_t i = idx(x, y);
@@ -136,137 +116,6 @@ static inline void markSpan(int x, int ya, int yb) {
 static inline void blendAt(uint16_t *p, uint16_t c, uint32_t a) {
   if (underMode) a = a * (255 - fgA[p - fb]) >> 8;
   if (a) *p = mix(*p, c, a);
-}
-
-static inline uint16_t toGrey(uint16_t c) {
-  uint32_t r = (c >> 11) << 3, g = ((c >> 5) & 0x3F) << 2, b = (c & 0x1F) << 3;
-  uint32_t y = (r * 77 + g * 150 + b * 29) >> 8;
-  return ((y >> 3) << 11) | ((y >> 2) << 5) | (y >> 3);
-}
-
-// ---- sending frames to the panel ---------------------------------------------------------
-// The library sends one chunk, waits for it, then byte-swaps the next. This sender byte-swaps
-// (and greys, overnight) the next chunk into one DMA buffer while the other is going out.
-static const int CHUNK = 8192;  // pixels per transfer
-spi_device_handle_t panelSpi;
-uint16_t *txBuf[2];
-int panelColOffset = 0;  // 16 on the V2 (CO5300) panel
-
-bool panelBegin() {
-  spi_device_interface_config_t cfg = {};
-  cfg.command_bits = 8;
-  cfg.address_bits = 24;
-  cfg.mode = 0;
-  cfg.clock_source = SPI_CLK_SRC_DEFAULT;
-  cfg.clock_speed_hz = QSPI_HZ;
-  cfg.spics_io_num = -1;  // chip select by hand: it stays low for the whole frame
-  cfg.flags = SPI_DEVICE_HALFDUPLEX;
-  cfg.queue_size = 2;
-  if (spi_bus_add_device(SPI2_HOST, &cfg, &panelSpi) != ESP_OK) return false;
-  for (int i = 0; i < 2; i++) {
-    txBuf[i] = (uint16_t *)heap_caps_aligned_alloc(16, CHUNK * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!txBuf[i]) return false;
-  }
-  return true;
-}
-
-static void panelCmd(uint8_t reg, const uint8_t *data, int n) {  // n <= 4
-  spi_transaction_t t = {};
-  t.flags = (n ? SPI_TRANS_USE_TXDATA : 0) | SPI_TRANS_MULTILINE_CMD | SPI_TRANS_MULTILINE_ADDR;
-  t.cmd = 0x02;
-  t.addr = (uint32_t)reg << 8;
-  if (n) memcpy(t.tx_data, data, n);
-  t.length = n * 8;
-  digitalWrite(LCD_CS, LOW);
-  spi_device_polling_transmit(panelSpi, &t);
-  digitalWrite(LCD_CS, HIGH);
-}
-
-static void panelWindow() {
-  uint16_t x0 = panelColOffset, x1 = panelColOffset + LCD_WIDTH - 1, y1 = LCD_HEIGHT - 1;
-  uint8_t ca[4] = {(uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1};
-  uint8_t ra[4] = {0, 0, (uint8_t)(y1 >> 8), (uint8_t)y1};
-  panelCmd(0x2A, ca, 4);  // column range
-  panelCmd(0x2B, ra, 4);  // row range
-  panelCmd(0x2C, nullptr, 0);  // memory write
-}
-
-void sendFrame(const uint16_t *buf, bool mono) {
-  spi_device_acquire_bus(panelSpi, portMAX_DELAY);
-  panelWindow();
-  static spi_transaction_ext_t tr[2];
-  const size_t total = (size_t)W * H;
-  size_t done = 0;
-  int k = 0, inflight = 0;
-  digitalWrite(LCD_CS, LOW);
-  while (done < total) {
-    int b = k & 1;
-    if (inflight == 2) {  // wait for the transfer that used this buffer
-      spi_transaction_t *r;
-      spi_device_get_trans_result(panelSpi, &r, portMAX_DELAY);
-      inflight--;
-    }
-    size_t n = min((size_t)CHUNK, total - done);
-    uint16_t *dst = txBuf[b];
-    const uint16_t *src = buf + done;
-    if (mono)
-      for (size_t i = 0; i < n; i++) dst[i] = __builtin_bswap16(toGrey(src[i]));
-    else
-      for (size_t i = 0; i < n; i++) dst[i] = __builtin_bswap16(src[i]);
-    spi_transaction_ext_t &t = tr[b];
-    memset(&t, 0, sizeof t);
-    if (k == 0) {
-      t.base.flags = SPI_TRANS_MODE_QIO;
-      t.base.cmd = 0x32;
-      t.base.addr = 0x003C00;
-    } else {  // carry on: no command or address, just pixels
-      t.base.flags = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR | SPI_TRANS_VARIABLE_DUMMY;
-    }
-    t.base.tx_buffer = dst;
-    t.base.length = n * 16;
-    spi_device_queue_trans(panelSpi, &t.base, portMAX_DELAY);
-    inflight++;
-    done += n;
-    k++;
-  }
-  while (inflight--) {
-    spi_transaction_t *r;
-    spi_device_get_trans_result(panelSpi, &r, portMAX_DELAY);
-  }
-  digitalWrite(LCD_CS, HIGH);
-  spi_device_release_bus(panelSpi);
-}
-
-void panelBrightness(uint8_t v) {
-  spi_device_acquire_bus(panelSpi, portMAX_DELAY);
-  panelCmd(0x51, &v, 1);
-  spi_device_release_bus(panelSpi);
-}
-
-void flushTask(void *) {
-  int lastBrightness = -1;
-  for (;;) {
-    xSemaphoreTake(frameReady, portMAX_DELAY);
-    uint32_t t0 = micros();
-    sendFrame(frameToSend, monoFrame);
-    if (wantBrightness != lastBrightness) {
-      lastBrightness = wantBrightness;
-      panelBrightness(lastBrightness);
-    }
-    flushUsTotal += micros() - t0;
-    framesSent++;
-    xSemaphoreGive(bufferFree);
-    vTaskDelay(1);  // let core 0's idle task (and the watchdog) breathe
-  }
-}
-
-void present() {
-  xSemaphoreTake(bufferFree, portMAX_DELAY);  // previous frame has gone out
-  uint16_t *done = fb;
-  fb = fbOut;
-  fbOut = done;
-  frameToSend = done;
-  xSemaphoreGive(frameReady);
 }
 
 // ---- RTC <-> system time --------------------------------------------------
@@ -564,7 +413,7 @@ void netTask(void *) {
     if (demoMode && !portal::on) {
       WiFi.setAutoReconnect(false);  // retrying a network that isn't there makes the setup network drop
       portal::begin();
-      portal::join();
+      portal::net.join(false);  // the home network too, for the town search (no restart once it joins)
     }
     portal::poll();
     if (millis() - lastTick < 1000) {
@@ -646,47 +495,9 @@ void drawIconAt(const IconImg &ic, int left, int cy) {
     }
 }
 
-const AAGlyph *glyph(const AAFont &f, uint16_t cp) {
-  for (int i = 0; i < f.n; i++)
-    if (f.glyphs[i].cp == cp) return &f.glyphs[i];
-  return nullptr;
-}
-
-// decode UTF-8 just enough for ASCII and the degree sign
-static int nextCp(const char *&s) {
-  uint8_t c = *s++;
-  if (c < 0x80) return c;
-  if ((c & 0xE0) == 0xC0 && *s) return ((c & 0x1F) << 6) | (*s++ & 0x3F);
-  return '?';
-}
-
-int textWidth(const AAFont &f, const char *s) {
-  int w = 0;
-  while (*s) {
-    const AAGlyph *g = glyph(f, nextCp(s));
-    if (g) w += g->adv;
-  }
-  return w;
-}
-
-int drawText(const AAFont &f, const char *s, int x, int baseline, uint16_t c, Align a = LEFT, uint8_t alpha = 255) {
-  int w = textWidth(f, s);
-  if (a == CENTER) x -= w / 2;
-  if (a == RIGHT) x -= w;
-  while (*s) {
-    const AAGlyph *g = glyph(f, nextCp(s));
-    if (!g) continue;
-    const uint8_t *bits = f.bits + g->off;
-    int rowBytes = (g->w + 1) / 2;
-    for (int gy = 0; gy < g->h; gy++)
-      for (int gx = 0; gx < g->w; gx++) {
-        uint8_t a4 = (bits[gy * rowBytes + (gx >> 1)] >> ((gx & 1) ? 0 : 4)) & 0x0F;
-        if (a4) blend(x + g->dx + gx, baseline + g->dy + gy, c, a4 * 17 * alpha / 255);
-      }
-    x += g->adv;
-  }
-  return w;
-}
+#include <ui32_text.h>  // uiFramework32: text, and the setup network's screen
+using ui32::textWidth;
+using ui32::drawText;
 
 // an arrow pointing along compass bearing `to` (radians, 0 = up/north, clockwise), `len` px long,
 // centred on (cx, cy): an anti-aliased shaft with a solid head
@@ -1406,25 +1217,9 @@ void drawSettingsScreen() {
   }
   last = millis();
   audio::quiet = true;  // (the demo chime still plays)
-  const uint16_t page = rgb(10, 17, 30), dim = rgb(150, 165, 190), acc = rgb(96, 165, 250);
-  const int cx = W / 2;
-  for (size_t i = 0, n = (size_t)W * H; i < n; i++) fb[i] = page;
+  for (size_t i = 0, n = (size_t)W * H; i < n; i++) fb[i] = rgb(10, 17, 30);
   fullDirty[0] = fullDirty[1] = true;  // the weather redrawn whole after this
-  // the network, the password and the address all big (smaller only if one is too wide, like a long password)
-  auto big = [&](const char *t, int baseline, uint16_t c) {
-    if (textWidth(fCode, t) <= W - 24) drawText(fCode, t, cx, baseline, c, CENTER);
-    else drawText(fHead, t, cx, baseline - 6, c, CENTER);
-  };
-  const int y = 10, h = H - 20;
-  drawText(fBody, "Join the Wi-Fi network", cx, y + 30, dim, CENTER);
-  big(PORTAL_SSID, y + 82, acc);
-  // one typed on the page isn't shown: a USB flash replaces it with a new one of the board's own (flashCheck)
-  drawText(fBody, !apPass[0] ? "with no password" : apPassMade ? "Password" : "Password hidden: re-flash to reset", cx, y + 126,
-           dim, CENTER);
-  if (apPass[0]) big(apPassMade ? apPass : "-", y + 178, C_WHITE);
-  drawText(fBody, "then open", cx, apPass[0] ? y + 222 : y + 180, dim, CENTER);
-  big("192.168.4.1", apPass[0] ? y + 274 : y + 232, acc);
-  drawText(fBody, "Tap to close", cx, y + h - 8, rgb(100, 115, 140), CENTER);
+  ui32::drawSetupScreen(portal::SSID, {fBody, fHead, fCode});
   present();
 }
 
@@ -1688,7 +1483,7 @@ uint32_t tCopy = 0, tFx = 0, tComp = 0, tWait = 0;  // profiling, microseconds
 static float rayS = 0;  // the light shafts' strength, easing to where it's going
 
 void drawScreen() {
-  if (demoMode && !portal::pageOpened) {  // until the page is opened: the settings screen, with no demo behind it
+  if (demoMode && !portal::net.pageOpened) {  // until the page is opened: the settings screen, with no demo behind it
     drawSettingsScreen();
     return;
   }
@@ -2051,24 +1846,6 @@ void updateMode() {
 }
 
 // ---- serial -----------------------------------------------------------------
-void sendScreenshot() {
-  xSemaphoreTake(bufferFree, portMAX_DELAY);  // fbOut now holds the last frame sent
-  USBSerial.printf("SHOT %d %d\n", W, H);
-  static uint16_t row[W];
-  for (int y = 0; y < H; y++) {  // send in landscape order
-    for (int x = 0; x < W; x++) row[x] = *px(fbOut, x, y);
-    const uint8_t *p = (const uint8_t *)row;
-    size_t left = sizeof row;
-    while (left) {
-      size_t n = USBSerial.write(p, left);
-      if (!n) delay(1);
-      p += n;
-      left -= n;
-    }
-  }
-  USBSerial.flush();
-  xSemaphoreGive(bufferFree);
-}
 
 String line;
 void pollSerial() {
@@ -2109,7 +1886,7 @@ void pollSerial() {
         ESP.restart();
       } else if (line == "P") {  // a new password for demo mode's network (the screen shows it)
         newApPass();
-        if (portal::on) portal::restartApAt = millis() | 1;
+        portal::net.restartAp();
         USBSerial.println("settings network: new password");
       } else if (line == "Z") {  // demo mode (and the settings page) without a touch at power-up
         demoMode = true;
@@ -2154,7 +1931,7 @@ void pollSerial() {
         wakeUntil = 0;
         USBSerial.printf("overnight mode preview %s\n", forceNight ? "on" : "off");
       } else if (line == "S") {
-        sendScreenshot();
+        ui32::sendScreenshot(USBSerial);
       }
       line = "";
     } else if (line.length() < 110) {
@@ -2172,18 +1949,8 @@ bool i2cPresent(uint8_t addr) {
 // updater.h) replaces a setup network password typed on the page with a new one of the board's own, which the
 // screen shows. So a forgotten password needs only a re-flash, not a reset of every setting
 void flashCheck() {
-  char h[17] = "";
-  esp_app_get_elf_sha256(h, sizeof h);
-  if (store.getString("fwhash", "") == h) return;
-  Preferences p;
-  p.begin("w32fw", true);
-  bool overWifi = p.getBool("trial", false);
-  p.end();
-  store.putString("fwhash", h);
-  if (!overWifi && apPass[0] && !apPassMade) {
-    newApPass();
+  if (updater::flashedOverUsb(store) && ui32::afterUsbFlash())
     USBSerial.println("setup network: flashed over USB, so a new password of its own");
-  }
 }
 
 void setup() {
@@ -2202,19 +1969,9 @@ void setup() {
 
   bool v2 = i2cPresent(TOUCH_CST820) && !i2cPresent(TOUCH_FT3168);
   touchAddr = v2 ? TOUCH_CST820 : TOUCH_FT3168;
-  if (v2)
-    display = new Arduino_CO5300(bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT, 16, 0, 0, 0);
-  else
-    display = new Arduino_SH8601(bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT);
-  if (!display->begin(QSPI_HZ)) USBSerial.println("display init failed");
-  display->fillScreen(0);
-  display->setBrightness(cfg.dayBright);
-  panelColOffset = v2 ? 16 : 0;
-  if (!panelBegin()) USBSerial.println("panel sender init failed");
+  ui32::panelStart(v2, cfg.dayBright, USBSerial);
 
   size_t bytes = (size_t)W * H * 2;
-  fb = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
-  fbOut = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   sky = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   fgC = (uint16_t *)heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM);
   fgA = (uint8_t *)heap_caps_aligned_alloc(16, bytes / 2, MALLOC_CAP_SPIRAM);
@@ -2226,10 +1983,6 @@ void setup() {
 
   USBSerial.printf("audio: %s\n", audio::begin(VOLUME_LEVELS[cfg.volume]) ? "ok" : "codec not found");
 
-  bufferFree = xSemaphoreCreateBinary();
-  frameReady = xSemaphoreCreateBinary();
-  xSemaphoreGive(bufferFree);
-  xTaskCreatePinnedToCore(flushTask, "flush", 4096, nullptr, 3, nullptr, 0);
 
   sntp_set_time_sync_notification_cb(onNtpSync);
   configTzTime(cfg.tz, "pool.ntp.org", "time.google.com");  // re-syncs hourly
@@ -2251,12 +2004,6 @@ void loop() {
   }
   pollTouch();
   saveIfDue();
-  if (portal::restartAt && (long)(millis() - portal::restartAt) >= 0) {  // Wi-Fi set and joined: start afresh on it
-    if (saveAt) saveAt = millis() | 1, saveIfDue();
-    USBSerial.println("restarting (Wi-Fi set)");
-    delay(100);
-    ESP.restart();
-  }
   updater::confirmWhenRunning();
   updateMode();
   if (demoMode) {  // next condition every few seconds

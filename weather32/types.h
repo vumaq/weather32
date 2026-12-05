@@ -50,7 +50,11 @@ struct Splash {
   bool live;
 };
 
-enum Align { LEFT, CENTER, RIGHT };
+#include <ui32_font.h>  // (uiFramework32: text alignment)
+using ui32::Align;
+using ui32::LEFT;
+using ui32::CENTER;
+using ui32::RIGHT;
 
 struct Sky { uint8_t t[3], b[3]; };  // gradient top / bottom colour
 enum Group { G_FAIR, G_CLOUD, G_FOG, G_WET, G_SNOW };  // broad weather groups

@@ -45,50 +45,9 @@
 <p class="hint">Not saved: demo mode always starts with all of them.</p></div>
 </div></section>
 
-<section class="card" id="s-wifi">
-<div class="card-head"><h2>Wi-Fi</h2><p>The network the board uses for the weather, the time and updates.</p></div>
-<div class="card-body">
-<div class="flex flex-wrap items-center justify-between gap-3">
-<div id="wifiNow" class="text-sm text-dim"></div>
-<button class="btn-secondary" id="scanBtn" type="button">Find networks</button>
-</div>
-<div id="nets" class="pick-list" hidden></div>
-<div class="grid gap-5 sm:grid-cols-2">
-<div><label class="field-label" for="ssid">Network</label><input type="text" id="ssid" autocomplete="off" autocapitalize="none"></div>
-<div><label class="field-label" for="pass">Password</label><div class="reveal"><input type="password" id="pass" autocomplete="off" placeholder="Type it again to change it"><button type="button" class="eye" data-for="pass"></button></div>
-<p class="hint">A saved password is never shown.</p></div>
-</div>
-<div class="flex flex-wrap items-center gap-4"><button class="btn-primary" id="joinBtn" type="button">Save and connect</button><div id="joinMsg" class="status"></div></div>
-<div class="border-t border-line pt-5">
-<label class="toggle-row pb-0"><span class="font-medium">Require a password to join weather32</span><input type="checkbox" class="switch" id="apOn"></label>
-<p class="hint">The board's own network, which this page is on in demo mode. With a password, only people who know it can join and change the settings, and what's typed here (like your Wi-Fi password) is encrypted on the way. Each board starts with a password of its own (8 letters and digits), which the screen shows in demo mode until this page is opened. One typed here isn't shown anywhere, so keep a note of it: if it's forgotten, flashing the board over USB replaces it with a new one of its own, which the screen shows (the other settings stay).</p>
-</div>
-<div id="apSet" class="grid gap-5 sm:grid-cols-2" hidden>
-<div><label class="field-label" for="apPass">Password</label><div class="reveal"><input type="password" id="apPass" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="63" placeholder="8 to 63 characters, no spaces"><button type="button" class="eye" data-for="apPass"></button></div>
-<p class="hint" id="apNow"></p></div>
-</div>
-<div class="flex flex-wrap items-center gap-4"><button class="btn-secondary" id="apSetBtn" type="button" hidden>Save password</button><div id="apMsg" class="status"></div></div>
-</div></section>
+<section class="card" id="s-wifi"></section>
 
-<section class="card" id="s-place" data-save>
-<div class="card-head"><h2>Location</h2><p>Where the forecast is for. The time zone comes with it.</p></div>
-<div class="card-body">
-<div class="flex items-start gap-3 rounded-lg border border-line bg-field px-4 py-3">
-<svg class="mt-0.5 size-5 shrink-0 text-acc" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M10 18s6-5.2 6-10A6 6 0 0 0 4 8c0 4.8 6 10 6 10zm0-7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" clip-rule="evenodd"/></svg>
-<div><div id="placeNow" class="font-medium"></div><div id="tzNow" class="text-sm text-dim"></div></div>
-</div>
-<div><label class="field-label" for="q">Find a town</label>
-<div class="flex gap-2"><input type="text" id="q" placeholder="e.g. Christchurch"><button class="btn-secondary" id="findBtn" type="button">Search</button></div>
-<div id="placeMsg" class="status mt-2"></div></div>
-<div id="places" class="pick-list" hidden></div>
-<details class="group">
-<summary class="flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-dim hover:text-fg">
-<svg class="size-4 transition group-open:rotate-90" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M7 4l6 6-6 6z"/></svg>Latitude and longitude</summary>
-<div class="mt-4 grid gap-5 sm:grid-cols-2">
-<div><label class="field-label" for="lat">Latitude</label><input type="text" id="lat" inputmode="decimal"></div>
-<div><label class="field-label" for="lon">Longitude</label><input type="text" id="lon" inputmode="decimal"></div>
-</div></details>
-</div></section>
+<section class="card" id="s-place" data-save></section>
 
 <section class="card" id="s-units" data-save>
 <div class="card-head"><h2>Units</h2><p>How temperatures and wind speeds are shown.</p></div>
@@ -144,6 +103,8 @@
 <script src="ui.js"></script>
 <script>
 let S={},chosen=null;
+wifi({name:'weather32',about:"The network the board uses for the weather, the time and updates.",apPass:true,apHint:"The board's own network, which this page is on in demo mode. With a password, only people who know it can join and change the settings, and what's typed here (like your Wi-Fi password) is encrypted on the way. Each board starts with a password of its own (8 letters and digits), which the screen shows in demo mode until this page is opened. One typed here isn't shown anywhere, so keep a note of it: if it's forgotten, flashing the board over USB replaces it with a new one of its own, which the screen shows (the other settings stay).",joined:r=>'Connected to '+r.ssid+'. weather32 restarts now and shows your weather'});
+place({about:"Where the forecast is for. The time zone comes with it.",picked:(p,d)=>{chosen=p;saveSoon(d)}});
 function hourName(h){return h==0?'12am':h<12?h+'am':h==12?'12pm':(h-12)+'pm'}
 for(const id of['dimStart','dimEnd'])for(let h=0;h<24;h++)$(id).add(new Option(hourName(h),h));
 // the settings as the page shows them, in the board's own form
@@ -157,58 +118,14 @@ function showDim(){const m=$('dimMode').value;$('hours').hidden=m!='1';$('dimOpt
 $('dimMode').onchange=showDim;
 for(const id of['dayBright','nightBright'])$(id).oninput=()=>$(id+'V').textContent=Math.round($(id).value/2.55)+'%';
 function fill(){
-  $('wifiNow').innerHTML=S.ssid?('Saved: <b class="text-fg">'+esc(S.ssid)+'</b>'+(S.passSaved?' (password saved)':'')):'No network saved yet';
+  wifiFill(S);placeFill(S);
   if(!$('ssid').value)$('ssid').value=S.ssid||'';
-  $('apOn').checked=!!S.apPassSet;showAp();
-  $('placeNow').textContent=S.place||'No place set';$('tzNow').textContent=S.tzName;$('lat').value=S.lat;$('lon').value=S.lon;
   seg('temp',S.fahrenheit?1:0);seg('wind',S.wind);seg('volume',S.volume);seg('sleep',S.sleepMin||0);
   for(const id of['dayBright','nightBright']){$(id).value=S[id];$(id).oninput()}
   $('dimMode').value=S.dimMode;$('dimStart').value=S.dimStart;$('dimEnd').value=S.dimEnd;$('fadeMinutes').value=S.fadeMinutes;
   for(const id of['mono','sound','soundWhenDim','chime'])$(id).checked=S[id];showDim();
 }
-async function load(){S=await(await fetch('/api/settings')).json();fill();status()}
-$('scanBtn').onclick=async()=>{
-  $('scanBtn').textContent='Looking...';$('scanBtn').disabled=true;$('nets').hidden=true;
-  for(let i=0;i<20;i++){const r=await(await fetch('/api/scan')).json();
-    if(!r.scanning){$('nets').innerHTML='';
-      for(const n of r.networks){const d=document.createElement('div');d.innerHTML='<span class="font-medium">'+esc(n.ssid)+'</span><span class="text-xs text-dim">'+(n.rssi>-60?'strong':n.rssi>-72?'good':'weak')+(n.open?'':' · locked')+'</span>';
-        d.onclick=()=>{$('ssid').value=n.ssid;$('pass').focus();$('nets').hidden=true};$('nets').append(d)}
-      $('nets').hidden=!r.networks.length;if(!r.networks.length)$('joinMsg').textContent='No networks found';break}
-    await new Promise(z=>setTimeout(z,700))}
-  $('scanBtn').textContent='Find networks';$('scanBtn').disabled=false};
-$('joinBtn').onclick=async()=>{
-  const ssid=$('ssid').value.trim();if(!ssid){$('joinMsg').textContent='Choose a network first';return}
-  let r;try{r=await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,pass:$('pass').value})})}catch(e){}
-  if(!r||!r.ok){toast('Wi-Fi not saved: the board didn\'t answer','bad');return}
-  toast('Wi-Fi saved: connecting to '+ssid);$('pass').value='';S.ssid=ssid;S.passSaved=true;fill();status(true)};
-async function setAp(pass){const m=$('apMsg');
-  if(pass&&!/^[\x21-\x7e]{8,63}$/.test(pass)){m.dataset.tone='bad';m.textContent='8 to 63 letters, digits or symbols, no spaces';return}
-  const r=await fetch('/api/appass',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pass})});
-  if(!r.ok){toast('Password not saved: '+await r.text(),'bad');return}
-  $('apPass').value='';m.textContent='';S.apPassSet=!!pass;fill();
-  toast(pass?'Password saved. weather32 restarts: join it again with the new password, then reload this page':'Password removed. weather32 restarts as an open network: join it again, then reload this page')}
-// the switch: on shows the password box (nothing changes until it's saved); off makes the network open again
-function showAp(){const on=$('apOn').checked;$('apSet').hidden=$('apSetBtn').hidden=!on;
-  $('apNow').textContent=S.apPassSet?'A password is set. Type a new one to change it.':'Not set yet: the network stays open until you save one.';
-  $('apSetBtn').textContent=S.apPassSet?'Change password':'Save password'}
-$('apOn').onchange=()=>{$('apMsg').textContent='';if(!$('apOn').checked&&S.apPassSet)setAp('');else showAp()};
-$('apSetBtn').onclick=()=>{const p=$('apPass').value;if(!p){$('apMsg').dataset.tone='bad';$('apMsg').textContent='Type a password first';return}setAp(p)};
-let polling=false;
-async function status(watch){const r=await(await fetch('/api/status')).json();const m=$('joinMsg');
-  m.dataset.tone=r.state=='connected'?'ok':r.state=='failed'?'bad':'';
-  m.textContent=r.state=='connected'?'Connected to '+r.ssid+'. weather32 restarts now and shows your weather':r.state=='connecting'?'Connecting to '+r.ssid+'...':r.state=='failed'?'Couldn\'t join '+r.ssid+': check the name and password':'';
-  $('netPill').dataset.tone=r.state=='connected'?'ok':r.state=='failed'?'bad':r.state=='connecting'?'busy':'';
-  $('netText').textContent=r.state=='connected'?'Online':r.state=='connecting'?'Connecting':'Offline';
-  if((watch||r.state=='connecting')&&!polling&&r.state!='connected'&&r.state!='failed'){polling=true;setTimeout(()=>{polling=false;status(true)},1500)}}
-$('findBtn').onclick=async()=>{
-  const q=$('q').value.trim();if(!q)return;$('placeMsg').dataset.tone='';$('placeMsg').textContent='Searching...';$('places').hidden=true;
-  const r=await fetch('/api/places?q='+encodeURIComponent(q));
-  if(!r.ok){$('placeMsg').dataset.tone='bad';$('placeMsg').textContent=r.status==503?'Searching needs the internet: connect the board to Wi-Fi first (or type the latitude and longitude)':'Search failed';return}
-  const list=await r.json();$('placeMsg').textContent=list.length?'Choose one:':'Nothing found';$('places').innerHTML='';
-  for(const p of list){const d=document.createElement('div');d.innerHTML='<span class="font-medium">'+esc(p.name)+'</span><span class="text-xs text-dim">'+esc(p.timezone)+'</span>';
-    d.onclick=()=>{chosen=p;$('placeNow').textContent=p.name;$('tzNow').textContent=p.timezone;$('lat').value=p.lat;$('lon').value=p.lon;$('places').hidden=true;$('placeMsg').textContent='';saveSoon(d)};$('places').append(d)}
-  $('places').hidden=!list.length};
-$('q').onkeydown=e=>{if(e.key=='Enter')$('findBtn').onclick()};
+async function load(){S=await(await fetch('/api/settings')).json();fill();wifiStatus()}
 let saveT=null,saveWhat='Settings';
 function saveSoon(el){  // (a few changes at once: one save); the toast names the section, e.g. "Screen saved"
   const h=el&&el.closest('section')&&el.closest('section').querySelector('h2');saveWhat=h?h.textContent:'Settings';
