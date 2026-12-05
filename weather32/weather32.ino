@@ -18,6 +18,7 @@
 //   N / D / E / A    preview night / day / evening (dusk) / automatic
 //   M                toggle the overnight dim black-and-white mode, to preview it
 //   S                send a screenshot (see tools/screenshot.py)
+//   H<ms>            touch the screen for that long: a tap (H100), or the 3 s hold that opens the settings (H3500)
 #include "esp_app_desc.h"
 #include <Arduino.h>
 #include <Wire.h>
@@ -38,6 +39,7 @@
 #include "types.h"
 #include "settings.h"  // kept on the board; changed from the settings page in demo mode
 #include "icons.h"
+#include <ui32_hold.h>  // uiFramework32: the 3 s hold that opens the settings
 #include "fonts.h"
 
 // ---- settings -------------------------------------------------------------
@@ -314,8 +316,7 @@ int previewDay = -1;   // -1 = auto, 0 night, 1 day, 2 dusk
 bool demoMode = false;
 volatile int demoPick = -1;  // -1 cycles through them all; otherwise the one DEMO[] step to show (settings page)
 const uint32_t DEMO_STEP_MS = 8000;
-const uint32_t DEMO_HOLD_MS = 3000;    // a hold this long starts demo mode
-volatile uint32_t demoHoldSince = 0;    // while that hold goes on: when it started (the screen dims as it does)
+ui32::Hold demoHold;  // held 3 s, any time: demo mode and its settings page (uiFramework32: the screen fades as it's held)
 const int8_t DEMO[][2] = {  // weather code, time of day (0 night, 1 day, 2 dusk)
     {0, 1},  {0, 2},  {0, 0},  {2, 1},  {2, 0},  {3, 1},  {45, 1}, {45, 0},
     {53, 1}, {63, 1}, {65, 0}, {73, 1}, {75, 0}, {95, 1}, {95, 0}, {1, 1},
@@ -1925,7 +1926,11 @@ float dimLevel() {
 // The FT3168 now and then doesn't answer for a read or two (about 50 ms): a finger held on it then would
 // count as lifted, ending a hold. So a read it doesn't answer keeps the last answer, for up to 300 ms.
 // (The CST820 doesn't answer while asleep, which it only does when untouched.)
+uint32_t simTouchUntil = 0;  // serial H<ms>: a finger on the screen until then (for testing taps and holds)
+
 bool touched() {  // FT3168 and CST820 both report the number of touch points in register 0x02
+  if (simTouchUntil && (long)(millis() - simTouchUntil) < 0) return true;
+  simTouchUntil = 0;
   static bool last = false;
   static uint32_t answeredAt = 0;
   if (!touchAddr) return false;
@@ -1968,13 +1973,13 @@ void applySettings(bool forecastChanged) {
 }
 
 void pollTouch() {
-  static uint32_t lastPoll = 0, downSince = 0;
+  static uint32_t lastPoll = 0;
   if (millis() - lastPoll < 30) return;
   lastPoll = millis();
-  static bool held = false, waking = false;
-  if (touched()) {
-    if (!downSince) {
-      downSince = millis();
+  static bool waking = false;
+  bool down = touched();
+  if (down) {
+    if (!demoHold.down()) {
       // dimmed for the night: a touch only wakes it (so the sound isn't changed in the dark)
       // gone dark when left alone: the same
       bool wasAsleep = asleep || (sleepMin && !demoMode && millis() - lastTouchAt >= sleepMin * 30000UL);  // (or dimming)
@@ -1984,32 +1989,28 @@ void pollTouch() {
       if (waking) USBSerial.println("touch: awake");
     }
     lastTouchAt = millis();
-    // held 3 s, any time: demo mode and its settings page. The screen dims as it's held, so you know it's counting
-    uint32_t heldMs = millis() - downSince;
-    if (!held && !waking && !demoMode) {
-      if (heldMs >= 400) demoHoldSince = downSince | 1;  // (| 1: never 0, which means no hold)
-      if (heldMs >= DEMO_HOLD_MS) {
-        held = true;
-        demoHoldSince = 0;
-        demoMode = true;
-        if (cfg.sound) audio::demoReq++;  // a rising chime (not with sound off): it says the hold worked
-        USBSerial.println("demo mode");
-      }
-    }
-  } else {
-    uint32_t heldMs = downSince ? millis() - downSince : 0;
-    demoHoldSince = 0;
-    if (downSince && !held && !waking) {
+  }
+  ui32::Hold::Event ev = demoHold.update(down, !waking && !demoMode);
+  static bool wasHolding = false;
+  if (demoHold.holding() != wasHolding && (wasHolding = !wasHolding)) USBSerial.println("touch: holding (fading)");
+  switch (ev) {
+    case ui32::Hold::HELD:  // held 3 s: demo mode and its settings page
+      demoMode = true;
+      if (cfg.sound) audio::demoReq++;  // a rising chime (not with sound off): it says the hold worked
+      USBSerial.println("demo mode");
+      break;
+    case ui32::Hold::LET_GO:
+      if (waking) break;
       if (demoMode) {  // demo mode: a tap ends it (a restart, back to the forecast)
         USBSerial.println("touch: leaving demo mode");
         if (saveAt) saveAt = millis() | 1, saveIfDue();
         delay(100);
         ESP.restart();
-      } else if (heldMs >= HOLD_MS) setSound(!cfg.sound, cfg.volume);  // a hold, let go before 3 s: sound off / on
+      } else if (demoHold.heldMs() >= HOLD_MS) setSound(!cfg.sound, cfg.volume);  // a hold, let go before 3 s: sound off / on
       else setSound(true, cfg.sound ? (cfg.volume + 1) % 3 : cfg.volume);  // tap: next volume
-    }
-    downSince = 0;
-    held = false;
+      break;
+    default:
+      break;
   }
 }
 
@@ -2037,9 +2038,8 @@ void updateMode() {
   int b = constrain((int)lroundf(hi * powf(lo / hi, level)), 0, 255);
   // the demo mode hold: the screen dims to a fifth over the 3 s, so you know it's counting; demo mode is
   // then at full brightness
-  uint32_t since = demoHoldSince;
   if (demoMode) b = 255;
-  else if (since) b = max(1, (int)lroundf(b * (1 - 0.8f * min(1.0f, (float)max(0L, (long)(millis() - since)) / DEMO_HOLD_MS))));
+  else b = demoHold.fade(b);
   // left alone for sleepMin: dims to a fifth halfway through, then goes dark (not in demo mode)
   uint32_t idle = millis() - lastTouchAt, sleepMs = sleepMin * 60000UL;
   bool wasAsleep = asleep;
@@ -2084,6 +2084,9 @@ void pollSerial() {
         } else {
           USBSerial.println("ERR bad time");
         }
+      } else if (line.length() > 1 && line[0] == 'H') {  // H<ms>: touch the screen for that long (a tap, or a hold)
+        simTouchUntil = (millis() + max(50L, line.substring(1).toInt())) | 1;
+        USBSerial.printf("touch: simulated for %ld ms\n", line.substring(1).toInt());
       } else if (line == "?") {
         USBSerial.printf("NOW %lld RTC %lld WIFI %s %ddBm NTP %lld WEATHER %s code %d %s now %.1f low %.1f high %.1f wind %.0f from %.0f drift %.2f\n",
                          (long long)time(nullptr), (long long)rtcEpoch(), wifiUp ? "up" : "down", wifiRssi,
