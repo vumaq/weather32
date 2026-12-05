@@ -39,7 +39,8 @@
 #include "settings.h"  // kept on the board; changed from the settings page in demo mode
 #include "icons.h"
 #include <ui32_hold.h>  // uiFramework32: the 3 s hold that opens the settings
-#include "fonts.h"
+#include <ui32_fonts.h>  // uiFramework32: the shared fonts
+#include "fonts.h"     // and its own (the big digits)
 
 // ---- settings -------------------------------------------------------------
 static const int NIGHT_START = 22, NIGHT_END = 7;  // overnight low window, local hours
@@ -1219,7 +1220,7 @@ void drawSettingsScreen() {
   audio::quiet = true;  // (the demo chime still plays)
   for (size_t i = 0, n = (size_t)W * H; i < n; i++) fb[i] = rgb(10, 17, 30);
   fullDirty[0] = fullDirty[1] = true;  // the weather redrawn whole after this
-  ui32::drawSetupScreen(portal::SSID, {fBody, fHead, fCode});
+  ui32::drawSetupScreen(portal::SSID);
   present();
 }
 
@@ -1269,21 +1270,21 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     int dots = busy ? (millis() / 500) % 4 : 0;  // animated while it's working
     snprintf(l1, sizeof l1, "%s%.*s", a, dots, "...");
     strlcpy(l2, b, sizeof l2);
-    int x = W / 2 - textWidth(fCond, a) / 2;  // centred on the text without the dots, so it doesn't jump
-    drawTextS(fCond, l1, x, 168, C_WHITE);
-    drawTextS(fSub, l2, W / 2, 200, rgb(222, 230, 245), CENTER);
+    int x = W / 2 - textWidth(fLead, a) / 2;  // centred on the text without the dots, so it doesn't jump
+    drawTextS(fLead, l1, x, 168, C_WHITE);
+    drawTextS(fSmall, l2, W / 2, 200, rgb(222, 230, 245), CENTER);
     fgMode = false;
     return;
   }
   drawIconAt(ICON_IMGS[code >= 0 ? iconFor(code, day) : ICON_NOT_AVAILABLE], LEFT_X, ICON_Y);
   drawTemp(fTemp, w.ok ? w.now : 18, RIGHT_X + 7, 176, C_WHITE, RIGHT);  // +7: the degree ring lines up with the Wi-Fi bars
-  drawTextS(fCond, describe(code), LEFT_X, 194, C_WHITE);
+  drawTextS(fLead, describe(code), LEFT_X, 194, C_WHITE);
   // the next change, then the wind: "Clear skies from 1am. [wind] 23 km/h ↘", the arrow pointing the way
   // it blows; the unit, then the wind, are left out if the line would be too wide
   const uint16_t subC = rgb(222, 230, 245);
   char head[48];
   snprintf(head, sizeof head, "%s.", w.change);
-  int hx = LEFT_X + drawTextS(fSub, head, LEFT_X, 221, subC);
+  int hx = LEFT_X + drawTextS(fSmall, head, LEFT_X, 221, subC);
   if (!isnan(w.wind)) {
     const int GAP = 5, AW = 16, cy = 221 - 8;  // arrow box; middle of the lowercase letters
     int sp = (int)lroundf(w.wind);
@@ -1293,7 +1294,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     else snprintf(full, sizeof full, "%d %s", sp, windLabel()), snprintf(bare, sizeof bare, "%d", sp);
     int lead = GAP + WIND_IMG.w + 4, room = RIGHT_X - hx;
     // the speed and unit come first; if it's too long, the arrow goes, then the unit
-    int wf = lead + textWidth(fSub, full), wb = lead + textWidth(fSub, bare), tail = GAP + AW;
+    int wf = lead + textWidth(fSmall, full), wb = lead + textWidth(fSmall, bare), tail = GAP + AW;
     const char *txt = nullptr;
     if (wf + (arrow ? tail : 0) <= room) txt = full;
     else if (wf <= room) txt = full, arrow = false;
@@ -1301,7 +1302,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     if (txt) {
       drawIconTint(WIND_IMG, hx + GAP + 1, cy + 2, 0, 110);  // soft shadow, like the text's
       drawIconTint(WIND_IMG, hx + GAP, cy, subC, 255);
-      int ax = hx + lead + drawTextS(fSub, txt, hx + lead, 221, subC) + GAP;
+      int ax = hx + lead + drawTextS(fSmall, txt, hx + lead, 221, subC) + GAP;
       if (arrow) {
         float to = (w.windDir + 180) * DEG_TO_RAD;  // forecasts give where it blows from
         drawArrow(ax + AW / 2.0f + 1, cy + 2, to, AW, 0, 110);

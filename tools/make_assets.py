@@ -34,16 +34,11 @@ ICONS = [
     "thunderstorms-day-rain", "thunderstorms-night-rain", "not-available",
 ]
 
-ASCII = "".join(chr(c) for c in range(32, 127)) + "°"
 FONTS = [
     # name, file, pixel size, characters
     ("fTemp", "InterDisplay-Medium.otf", 128, "-0123456789° "),
     ("fValue", "InterDisplay-Light.otf", 58, "-0123456789° "),
-    ("fCond", "Inter-Medium.otf", 26, ASCII),
-    ("fLabel", "Inter-SemiBold.otf", 18, ASCII),
-    ("fSub", "Inter-Regular.otf", 22, ASCII),
-    ("fTop", "Inter-SemiBold.otf", 21, ASCII),
-]  # and the setup screen's (uiFramework32's tools/uifonts.py)
+]  # (the rest are uiFramework32's shared ones, <ui32_fonts.h>)
 
 
 def rgb565(r, g, b):
@@ -128,4 +123,4 @@ def make_icons():
 
 if __name__ == "__main__":
     make_icons()
-    uifonts.make_fonts(os.path.join(OUT, "fonts.h"), FONTS + uifonts.SETUP_FONTS)
+    uifonts.make_fonts(os.path.join(OUT, "fonts.h"), FONTS)
