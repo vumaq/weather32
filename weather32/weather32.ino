@@ -1219,12 +1219,13 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
     if (updater::state == updater::DONE) snprintf(buf, sizeof buf, "Updated: restarting");
     else snprintf(buf, sizeof buf, "Updating... %d%%", (int)updater::progress);
     drawTextS(fTop, buf, ui32::TOP_LEFT, ui32::TOP_BASE, C_WHITE);
-    ui32::wifiBars(ui32::TOP_RIGHT, ui32::TOP_BASE - 1, lit, C_WHITE, true);
+    ui32::topRight(lit, C_WHITE, true);
   }
   int timeRight = ui32::TOP_LEFT + 150;  // (while updating: the text's room)
   if (updater::state != updater::INSTALLING && updater::state != updater::DONE)
     timeRight = ui32::drawTopBar(lit, C_WHITE, hour24, true);
-  if (audio::ok) drawSpeaker(RIGHT_X - 36, 49, cfg.sound, cfg.volume);
+  int speakerRight = ui32::topRightLeft() - 8;  // left of the bars (and the battery, when running off it)
+  if (audio::ok) drawSpeaker(speakerRight, 49, cfg.sound, cfg.volume);
   // the place, left of the speaker: its town as the place search named it ("Christchurch" of "Christchurch,
   // Canterbury, New Zealand"), or a latitude and longitude made short (43.5°S 172.6°E); "..." if it's too long
   {
@@ -1236,7 +1237,7 @@ void drawForeground(const Weather &w, int code, bool day, const struct tm &lt, i
       float la = atof(cfg.lat), lo = atof(cfg.lon);
       snprintf(town, sizeof town, "%.1f°%c %.1f°%c", fabsf(la), la < 0 ? 'S' : 'N', fabsf(lo), lo < 0 ? 'W' : 'E');
     }
-    int right = audio::ok ? RIGHT_X - 36 - 22 - 10 : ui32::TOP_RIGHT - 28 - 12;
+    int right = audio::ok ? speakerRight - 22 - 10 : ui32::topRightLeft() - 12;
     if (town[0]) drawTextS(fTop, ui32::fit(fTop, town, right - timeRight - 14).c_str(), right, ui32::TOP_BASE, C_WHITE, RIGHT);
   }
 
@@ -1579,7 +1580,8 @@ void drawScreen() {
                                                         : WIFI_SEEK + (millis() / 350) % 5;
   uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
                  (uint32_t)code * 131 + day * 3 + wifiUp + (previewCode != -2) * 7919 +
-                 (cfg.sound * 3 + cfg.volume + 1) * 15485863 + demoMode * 7 + (updater::state * 101 + updater::progress) * 7919 +
+                 (cfg.sound * 3 + cfg.volume + 1) * 15485863 + demoMode * 7 +
+                 (ui32::power::onBattery() ? 1 + ui32::power::percent : 0) * 2654435761u + (updater::state * 101 + updater::progress) * 7919 +
                  (w.ok ? 0 : (previewLoad >= 0 ? previewLoad : netState) * 104729 + (millis() / 500) % 4 * 1299709);  // loading text and its dots
   static uint32_t fgKey = 0xFFFFFFFF;
   if (key != fgKey) {
@@ -1768,6 +1770,7 @@ void pollTouch() {
   static uint32_t lastPoll = 0;
   if (millis() - lastPoll < 30) return;
   lastPoll = millis();
+  ui32::power::poll();  // (the same I2C as the touch screen: the battery, every few seconds)
   static bool waking = false;
   bool down = touched();
   if (down) {
@@ -1868,6 +1871,8 @@ void pollSerial() {
                          (long long)time(nullptr), (long long)rtcEpoch(), wifiUp ? "up" : "down", wifiRssi,
                          (long long)lastNtp, weather.ok ? "ok" : "none", weather.code, weather.isDay ? "day" : "night",
                          weather.now, weather.low, weather.high, weather.wind, weather.windDir, windMul);
+        USBSerial.printf("POWER %s, battery %s %d%%%s\n", !ui32::power::ok ? "chip missing" : ui32::power::usb ? "usb" : "battery",
+                         ui32::power::battery ? "connected" : "none", ui32::power::percent, ui32::power::charging ? ", charging" : "");
       } else if (line.length() && line[0] == 'W') {  // W<code>: preview that weather; W: back to the real weather
         previewCode = line.length() > 1 ? line.substring(1).toInt() : -2;
         if (line.length() == 1) previewDay = -1;  // (and the real time of day)
