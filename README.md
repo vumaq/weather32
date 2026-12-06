@@ -161,10 +161,11 @@ chime, and an open settings network. The `X` serial command puts it back to thes
 1. Install [arduino-cli](https://arduino.github.io/arduino-cli/) and the ESP32 core:
    ```sh
    arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-   arduino-cli core update-index && arduino-cli core install esp32:esp32
-   arduino-cli lib install ArduinoJson "GFX Library for Arduino"
+   arduino-cli core update-index && arduino-cli core install esp32:esp32@4.0.0
+   arduino-cli lib install ArduinoJson@7.4.3 "GFX Library for Arduino@1.7.0"
    ```
-   (GFX Library 1.7.0 or newer; the older copy bundled with Waveshare's examples doesn't build with ESP32 core 3.x/4.x.)
+   (The versions it's built and tested with: a later ESP32 core may behave differently. The older GFX Library
+   bundled with Waveshare's examples doesn't build with ESP32 core 3.x/4.x.)
 2. SensorLib is included in `lib/` (see `lib/README.md`), and [uiFramework32](https://github.com/vumaq/uiFramework32)
    (the settings page's look and shared scripts, and the firmware updater, shared with valve32 and valveDisplay32)
    is a submodule: clone with `--recurse-submodules`, or run `git submodule update --init`.
