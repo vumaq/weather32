@@ -392,7 +392,7 @@ bool fetchWeather(Weather &w) {
   return ok;
 }
 
-uint32_t nightBrightShownAt = 0;  // the settings page changed the night's brightness: shown for a few seconds
+ui32::BrightPreview brightPreview;  // the settings page open: the brightness being set shows (uiFramework32)
 #include "portal.h"
 
 // what the network side is doing, shown on the loading screen
@@ -1835,10 +1835,7 @@ void updateMode() {
   // demo mode: full brightness while the screen shows how to reach the settings page; once the page is open, the
   // brightness being set, so a change shows straight away (the night's for a few seconds after it's changed).
   // Otherwise the demo mode hold: the screen dims to a fifth over the 3 s, so you know it's counting
-  if (demoMode)
-    b = !portal::net.pageOpened ? 255
-        : nightBrightShownAt && millis() - nightBrightShownAt < 5000 ? max(1, (int)cfg.nightBright)
-                                                                     : max(1, (int)cfg.dayBright);
+  if (demoMode) b = !portal::net.pageOpened ? 255 : max(1, brightPreview.level(cfg.dayBright, cfg.nightBright));
   else b = demoHold.fade(b);
   // left alone for sleepMin: dims to a fifth halfway through, then goes dark (not in demo mode)
   uint32_t idle = millis() - lastTouchAt, sleepMs = sleepMin * 60000UL;
