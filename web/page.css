@@ -1,0 +1,9 @@
+/* Tailwind for the settings page (page.html), on uiFramework32's look. tools/make_page.py builds it and puts the
+   page into weather32/page.h. Only the classes page.html uses end up in the board's flash. */
+@import "tailwindcss" source(none);
+@source "./page.html";
+@import "../uiFramework32/web/ui.css";
+
+@theme {
+  --color-ok: #4ade80;
+}

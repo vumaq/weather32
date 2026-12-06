@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>weather32 settings</title>
+<meta name="color-scheme" content="dark">
+<!-- the source of the board's settings page: tools/make_page.py builds the Tailwind CSS from page.css,
+     puts it in place of the link below and writes the page into weather32/page.h -->
+<link rel="stylesheet" href="page.css">
+</head><body>
+
+<header class="sticky top-0 z-20 border-b border-line bg-page/85 backdrop-blur">
+<div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+<div class="flex items-center gap-3">
+<svg class="size-9 shrink-0" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#16223a"/><circle cx="21.5" cy="13.5" r="5" fill="#fbbf24"/><path d="M11.5 27h13a5 5 0 0 0 .6-9.96A6.5 6.5 0 0 0 12.6 18.6 4.2 4.2 0 0 0 11.5 27z" fill="#e6edf7"/></svg>
+<div><div class="text-base/5 font-semibold">weather32</div><div class="text-xs text-dim">Settings</div></div>
+</div>
+<div class="flex items-center gap-2">
+<span class="pill" id="netPill"><span class="dot"></span><span id="netText">Wi-Fi</span></span>
+<span class="pill hidden sm:inline-flex" id="verPill"></span>
+</div>
+</div>
+</header>
+
+<div class="mx-auto max-w-6xl px-4 pt-4 pb-16 sm:px-6 lg:grid lg:grid-cols-[13rem_1fr] lg:gap-10 lg:pt-10">
+
+<nav aria-label="Sections" class="sticky top-16 z-10 -mx-4 mb-4 flex gap-1 overflow-x-auto border-b border-line bg-page/85 px-4 py-2 backdrop-blur
+  sm:-mx-6 sm:px-6 lg:top-26 lg:mx-0 lg:mb-0 lg:flex-col lg:self-start lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
+<a class="nav-link" href="#s-show">Demo</a>
+<a class="nav-link" href="#s-wifi">Wi-Fi</a>
+<a class="nav-link" href="#s-place">Location</a>
+<a class="nav-link" href="#s-units">Units</a>
+<a class="nav-link" href="#s-screen">Screen</a>
+<a class="nav-link" href="#s-sound">Sound</a>
+<a class="nav-link" href="#s-fw">Firmware</a>
+<p class="mt-6 hidden px-3 text-xs/5 text-dim lg:block">Settings are kept on the board. Power it off and on again to leave demo mode.</p>
+</nav>
+
+<main class="min-w-0 space-y-6">
+<div class="lg:hidden"><p class="text-sm text-dim">Settings are kept on the board. Power it off and on again to leave demo mode.</p></div>
+
+<section class="card" id="s-show">
+<div class="card-head"><h2>Demo</h2><p>What the screen shows while this page is open. Takes effect straight away.</p></div>
+<div class="card-body">
+<div><label class="field-label" for="demoPick">Weather shown</label>
+<select id="demoPick"><option value="-1">Your weather now (with no forecast: each kind in turn)</option></select>
+<p class="hint">Not saved: demo mode always starts with all of them.</p></div>
+</div></section>
+
+<section class="card" id="s-wifi"></section>
+
+<section class="card" id="s-place" data-save></section>
+
+<section class="card" id="s-units" data-save>
+<div class="card-head"><h2>Units</h2><p>How temperatures and wind speeds are shown.</p></div>
+<div class="card-body grid gap-5 space-y-0 sm:grid-cols-2">
+<div><div class="field-label">Temperature</div><div class="seg" id="temp" role="group" aria-label="Temperature"><button type="button" data-v="0">°C</button><button type="button" data-v="1">°F</button></div></div>
+<div><div class="field-label">Wind</div><div class="seg" id="wind" role="group" aria-label="Wind"><button type="button" data-v="0">km/h</button><button type="button" data-v="1">mph</button><button type="button" data-v="2">m/s</button><button type="button" data-v="3">knots</button></div></div>
+</div></section>
+
+<section class="card" id="s-screen" data-save>
+<div class="card-head"><h2>Screen</h2><p>Brightness, dimmer at night, going dark when it's left alone, and the clock.</p></div>
+<div class="card-body">
+<div><label class="field-label" for="dayBright">Brightness by day <span id="dayBrightV" class="font-normal text-dim tabular-nums"></span></label><input type="range" id="dayBright" min="10" max="255"></div>
+<div><div class="field-label">Goes dark after <span class="font-normal text-dim">(minutes)</span></div><div class="seg sm:max-w-md" id="sleep" role="group" aria-label="Goes dark after">
+<button type="button" data-v="1">1</button><button type="button" data-v="2">2</button><button type="button" data-v="5">5</button><button type="button" data-v="10">10</button><button type="button" data-v="30">30</button><button type="button" data-v="0">Never</button></div>
+<p class="hint">Untouched, it dims halfway through this, then goes dark. A tap wakes it, and that tap does nothing else. The sound stops while it's dark. Never keeps it on all the time.</p></div>
+<div class="grid gap-5 sm:grid-cols-2">
+<div><label class="field-label" for="dimMode">Dim at night</label>
+<select id="dimMode"><option value="0">Never</option><option value="1">Between these hours</option><option value="2">Sunset to sunrise</option></select></div>
+<div class="grid grid-cols-2 gap-3" id="hours"><div><label class="field-label" for="dimStart">From</label><select id="dimStart"></select></div><div><label class="field-label" for="dimEnd">Until</label><select id="dimEnd"></select></div></div>
+</div>
+<div id="dimOpts" class="space-y-5">
+<div class="grid gap-5 sm:grid-cols-2">
+<div><label class="field-label" for="nightBright">Brightness at night <span id="nightBrightV" class="font-normal text-dim tabular-nums"></span></label><input type="range" id="nightBright" min="1" max="255"></div>
+<div><label class="field-label" for="fadeMinutes">Fade over</label>
+<div class="relative"><input type="number" id="fadeMinutes" min="0" max="120" class="pr-20"><span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-dim">minutes</span></div></div>
+</div>
+<label class="toggle-row border-t border-line"><span><span class="block font-medium">Black and white when dim</span><span class="block text-sm text-dim">Easier on the eyes in a dark room.</span></span><input type="checkbox" class="switch" id="mono"></label>
+</div>
+<label class="toggle-row border-t border-line pb-0"><span class="font-medium">24-hour clock</span><input type="checkbox" class="switch" id="hour24"></label>
+</div></section>
+
+<section class="card" id="s-sound" data-save>
+<div class="card-head"><h2>Sound</h2><p>Weather sounds and the hourly chime.</p></div>
+<div class="card-body">
+<div class="divide-y divide-line">
+<label class="toggle-row pt-0"><span class="font-medium">Sound on</span><input type="checkbox" class="switch" id="sound"></label>
+<label class="toggle-row"><span class="font-medium">Keep playing at night</span><input type="checkbox" class="switch" id="soundWhenDim"></label>
+<label class="toggle-row pb-0"><span class="font-medium">Chime on the hour</span><input type="checkbox" class="switch" id="chime"></label>
+</div>
+<div><div class="field-label">Volume</div><div class="seg sm:max-w-sm" id="volume" role="group" aria-label="Volume"><button type="button" data-v="0">Low</button><button type="button" data-v="1">Medium</button><button type="button" data-v="2">High</button></div>
+<p class="hint">On the board: tap the screen for the next volume, hold it for a second to turn sound off or on.</p></div>
+<div class="border-t border-line pt-5">
+<div class="mb-3"><div class="font-medium">Listen</div><div class="text-sm text-dim">Each sound plays on the board's speaker, at the saved volume, even with sound off. Tap it again to stop it.</div></div>
+<div id="sounds" class="grid gap-5 md:grid-cols-3"></div>
+</div>
+</div></section>
+
+<section class="card" id="s-fw"></section>
+</main>
+</div>
+
+<div id="toasts" aria-live="polite" class="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2 px-4 sm:inset-x-auto sm:right-6 sm:items-end"></div>
+
+<script src="ui.js"></script>
+<script>
+let S={},chosen=null;
+wifi({name:'weather32',about:"The network the board uses for the weather, the time and updates.",apPass:true,apHint:"The board's own network, which this page is on in demo mode. With a password, only people who know it can join and change the settings, and what's typed here (like your Wi-Fi password) is encrypted on the way. Each board starts with a password of its own (8 letters and digits), which the screen shows in demo mode until this page is opened. One typed here isn't shown anywhere, so keep a note of it: if it's forgotten, flashing the board over USB replaces it with a new one of its own, which the screen shows (the other settings stay).",joined:r=>'Connected to '+r.ssid+'. weather32 restarts now and shows your weather'});
+place({about:"Where the forecast is for (its town shows at the top right of the screen). The time zone comes with it.",picked:(p,d)=>{chosen=p;saveSoon(d)}});
+function hourName(h){return h==0?'12am':h<12?h+'am':h==12?'12pm':(h-12)+'pm'}
+for(const id of['dimStart','dimEnd'])for(let h=0;h<24;h++)$(id).add(new Option(hourName(h),h));
+// the settings as the page shows them, in the board's own form
+function form(){return{fahrenheit:$('temp').dataset.v=='1',wind:+$('wind').dataset.v,dayBright:+$('dayBright').value,nightBright:+$('nightBright').value,
+    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,sleepMin:+($('sleep').dataset.v||0),
+    mono:$('mono').checked,sound:$('sound').checked,volume:+$('volume').dataset.v,soundWhenDim:$('soundWhenDim').checked,chime:$('chime').checked,hour24:$('hour24').checked}}
+// every setting is saved as it's changed (text and number boxes when you leave them or press Enter, sliders when let go)
+for(const s of document.querySelectorAll('[data-save]'))s.addEventListener('change',e=>{if(e.target.id!='q')saveSoon(e.target)});
+for(const id of['temp','wind','volume','sleep'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined){seg(id,e.target.dataset.v);saveSoon(e.target)}};
+function showDim(){const m=$('dimMode').value;$('hours').hidden=m!='1';$('dimOpts').hidden=m=='0'}
+$('dimMode').onchange=showDim;
+for(const id of['dayBright','nightBright'])$(id).oninput=()=>$(id+'V').textContent=Math.round($(id).value/2.55)+'%';
+function fill(){
+  wifiFill(S);placeFill(S);
+  if(!$('ssid').value)$('ssid').value=S.ssid||'';
+  seg('temp',S.fahrenheit?1:0);seg('wind',S.wind);seg('volume',S.volume);seg('sleep',S.sleepMin||0);
+  for(const id of['dayBright','nightBright']){$(id).value=S[id];$(id).oninput()}
+  $('dimMode').value=S.dimMode;$('dimStart').value=S.dimStart;$('dimEnd').value=S.dimEnd;$('fadeMinutes').value=S.fadeMinutes;
+  for(const id of['mono','sound','soundWhenDim','chime','hour24'])$(id).checked=S[id];showDim();
+}
+async function load(){S=await(await fetch('/api/settings')).json();fill();wifiStatus()}
+let saveT=null,saveWhat='Settings';
+function saveSoon(el){  // (a few changes at once: one save); the toast names the section, e.g. "Screen saved"
+  const h=el&&el.closest('section')&&el.closest('section').querySelector('h2');saveWhat=h?h.textContent:'Settings';
+  clearTimeout(saveT);saveT=setTimeout(save,250)}
+async function save(){
+  const b=form();
+  if(chosen){b.place=chosen.name;b.tzName=chosen.timezone}
+  const la=$('lat').value.trim(),lo=$('lon').value.trim();
+  if(la!=S.lat||lo!=S.lon||chosen){b.lat=la;b.lon=lo;if(!chosen)b.place=la+', '+lo}
+  let r;
+  try{r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})}
+  catch(e){toast(saveWhat+' not saved: the board didn\'t answer','bad');return}
+  if(!r.ok){toast(saveWhat+' not saved: '+await r.text(),'bad');  // back to what the board has, so the next save isn't refused too
+    if(b.lat!==undefined){$('lat').value=S.lat;$('lon').value=S.lon;$('placeNow').textContent=S.place;$('tzNow').textContent=S.tzName;chosen=null}return}
+  Object.assign(S,b);chosen=null;  // what the board has now (without reloading, which could undo typing in progress)
+  $('placeNow').textContent=S.place;toast(saveWhat+' saved')}
+(async()=>{const r=await(await fetch('/api/demo')).json();
+  r.list.forEach((n,i)=>$('demoPick').add(new Option((i+1)+'. '+n,i)));$('demoPick').value=r.pick})();
+$('demoPick').onchange=()=>fetch('/api/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pick:+$('demoPick').value})});
+// the sounds: play one on the board
+let sndList=[],sndPoll=null;
+function sndShow(playing){
+  $('sounds').querySelectorAll('button').forEach((b,i)=>{const on=i==playing;b.setAttribute('aria-pressed',on);b.querySelector('.ic').innerHTML=on?ICON_STOP:ICON_PLAY});
+  clearTimeout(sndPoll);if(playing>=0)sndPoll=setTimeout(sndGet,1000)}
+async function sndGet(){const r=await(await fetch('/api/sounds')).json();sndShow(r.playing)}
+async function sndPost(b){const r=await fetch('/api/sounds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+  if(!r.ok){toast(await r.text(),'bad');return}sndGet()}
+const ICON_PLAY='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><path d="M6 4.5v11l9-5.5z"/></svg>',
+  ICON_STOP='<svg viewBox="0 0 20 20" fill="currentColor" class="size-4"><rect x="5" y="5" width="10" height="10" rx="1.5"/></svg>';
+(async()=>{const r=await(await fetch('/api/sounds')).json();sndList=r.list;const groups={};
+  r.list.forEach((s,i)=>{const b=document.createElement('button');b.type='button';
+    let g=groups[s.group];if(!g){const box=document.createElement('div');
+      box.innerHTML='<div class="mb-2 text-xs font-semibold tracking-wide text-dim uppercase">'+esc(s.group)+'</div><div class="grid gap-2"></div>';
+      $('sounds').append(box);g=groups[s.group]=box.lastChild}
+    b.className='group flex items-center gap-3 rounded-lg border border-line bg-field px-3 py-2.5 text-left transition hover:border-[#2b3b58] hover:bg-raised aria-pressed:border-acc/60 aria-pressed:bg-acc/10';
+    b.innerHTML='<span class="ic grid size-8 shrink-0 place-items-center rounded-full bg-raised text-acc transition group-aria-pressed:bg-acc group-aria-pressed:text-ink"></span>'+
+      '<span class="min-w-0 flex-1 truncate text-sm font-medium">'+esc(s.name)+'</span><span class="text-xs text-dim tabular-nums">'+s.secs.toFixed(1)+' s</span>';
+    b.onclick=()=>sndPost(b.getAttribute('aria-pressed')=='true'?{stop:true}:{play:i});g.append(b)});
+  sndShow(r.playing)})();
+load();firmware({name:"weather32",repo:"vumaq/weather32",reload:false,hint:"Keep the board plugged in while it installs. It restarts when it's done: hold the screen for 3 seconds to come back to this page."});
+</script></body></html>

@@ -1,0 +1,5 @@
+weather32/secrets.h
+build/
+libraries/
+build.log
+tools/meteocons/
