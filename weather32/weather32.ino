@@ -1778,7 +1778,8 @@ void pollTouch() {
     if (!demoHold.down()) {
       // dimmed for the night: a touch only wakes it (so the sound isn't changed in the dark)
       // gone dark when left alone: the same
-      bool wasAsleep = asleep || (sleepMin && !demoMode && millis() - lastTouchAt >= sleepMin * 30000UL);  // (or dimming)
+      uint8_t sm = ui32::sleepNow(sleepMin);  // (plugged in or on battery)
+      bool wasAsleep = asleep || (sm && !demoMode && millis() - lastTouchAt >= sm * 30000UL);  // (or dimming)
       waking = wasAsleep || (dimNow > 0 && (long)(millis() - wakeUntil) > 0);
       asleep = false;
       if (waking && !wasAsleep) wakeUntil = millis() + WAKE_MS;
@@ -1838,7 +1839,7 @@ void updateMode() {
   if (demoMode) b = !portal::net.pageOpened ? 255 : max(1, brightPreview.level(cfg.dayBright, cfg.nightBright));
   else b = demoHold.fade(b);
   // left alone for sleepMin: dims to a fifth halfway through, then goes dark (not in demo mode)
-  uint32_t idle = millis() - lastTouchAt, sleepMs = sleepMin * 60000UL;
+  uint32_t idle = millis() - lastTouchAt, sleepMs = ui32::sleepNow(sleepMin) * 60000UL;  // (plugged in or on battery)
   bool wasAsleep = asleep;
   asleep = sleepMs && !demoMode && idle >= sleepMs;
   if (asleep) b = 0;

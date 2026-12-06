@@ -52,6 +52,7 @@ void handleSettingsGet() {
   d["dimEnd"] = cfg.dimEnd;
   d["fadeMinutes"] = cfg.fadeMinutes;
   d["sleepMin"] = sleepMin;
+  d["plugSleepMin"] = ui32::pluggedSleep(sleepMin);
   d["hour24"] = hour24;
   d["mono"] = cfg.mono;
   d["sound"] = cfg.sound;
@@ -97,6 +98,7 @@ void handleSettingsPost() {
   if (in["dimEnd"].is<int>()) s.dimEnd = constrain((int)in["dimEnd"], 0, 23);
   if (in["fadeMinutes"].is<int>()) s.fadeMinutes = constrain((int)in["fadeMinutes"], 0, 120);
   if (in["sleepMin"].is<int>() && validSleep(in["sleepMin"])) saveSleep(in["sleepMin"]);
+  if (in["plugSleepMin"].is<int>()) ui32::savePluggedSleep(in["plugSleepMin"]);
   if (in["hour24"].is<bool>()) saveHour24(in["hour24"]);
   if (in["mono"].is<bool>()) s.mono = in["mono"];
   if (in["sound"].is<bool>()) s.sound = in["sound"];

@@ -60,13 +60,15 @@
 <div class="card-head"><h2>Screen</h2><p>Brightness, dimmer at night, going dark when it's left alone, and the clock.</p></div>
 <div class="card-body">
 <div><label class="field-label" for="dayBright">Brightness by day <span id="dayBrightV" class="font-normal text-dim tabular-nums"></span></label><input type="range" id="dayBright" min="10" max="255"></div>
-<div><div class="field-label">Goes dark after <span class="font-normal text-dim">(minutes)</span></div><div class="seg sm:max-w-md" id="sleep" role="group" aria-label="Goes dark after">
+<div><div class="field-label">Goes dark after, plugged in <span class="font-normal text-dim">(minutes)</span></div><div class="seg sm:max-w-md" id="sleepPlug" role="group" aria-label="Goes dark after, plugged in">
+<button type="button" data-v="1">1</button><button type="button" data-v="2">2</button><button type="button" data-v="5">5</button><button type="button" data-v="10">10</button><button type="button" data-v="30">30</button><button type="button" data-v="0">Never</button></div></div>
+<div><div class="field-label">Goes dark after, on battery <span class="font-normal text-dim">(minutes)</span></div><div class="seg sm:max-w-md" id="sleep" role="group" aria-label="Goes dark after, on battery">
 <button type="button" data-v="1">1</button><button type="button" data-v="2">2</button><button type="button" data-v="5">5</button><button type="button" data-v="10">10</button><button type="button" data-v="30">30</button><button type="button" data-v="0">Never</button></div>
 <p class="hint">Untouched, it dims halfway through this, then goes dark. A tap wakes it, and that tap does nothing else. The sound stops while it's dark. Never keeps it on all the time.</p></div>
 <div class="grid gap-5 sm:grid-cols-2">
 <div><label class="field-label" for="dimMode">Dim at night</label>
 <select id="dimMode"><option value="0">Never</option><option value="1">Between these hours</option><option value="2">Sunset to sunrise</option></select></div>
-<div class="grid grid-cols-2 gap-3" id="hours"><div><label class="field-label" for="dimStart">From</label><select id="dimStart"></select></div><div><label class="field-label" for="dimEnd">Until</label><select id="dimEnd"></select></div></div>
+<div class="grid grid-cols-2 gap-3" id="hours"><div><label class="field-label" for="dimStart">From</label><select id="dimStart"></select></div><div><label class="field-label" for="dimEnd">Until</label><select id="dimEnd"></select></div></di Plugged in and on battery each have their own, as on a laptop. Without a battery it's always plugged in.v>
 </div>
 <div id="dimOpts" class="space-y-5">
 <div class="grid gap-5 sm:grid-cols-2">
@@ -110,18 +112,18 @@ function hourName(h){return h==0?'12am':h<12?h+'am':h==12?'12pm':(h-12)+'pm'}
 for(const id of['dimStart','dimEnd'])for(let h=0;h<24;h++)$(id).add(new Option(hourName(h),h));
 // the settings as the page shows them, in the board's own form
 function form(){return{fahrenheit:$('temp').dataset.v=='1',wind:+$('wind').dataset.v,dayBright:+$('dayBright').value,nightBright:+$('nightBright').value,
-    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,sleepMin:+($('sleep').dataset.v||0),
+    dimMode:+$('dimMode').value,dimStart:+$('dimStart').value,dimEnd:+$('dimEnd').value,fadeMinutes:+$('fadeMinutes').value,sleepMin:+($('sleep').dataset.v||0),plugSleepMin:+($('sleepPlug').dataset.v||0),
     mono:$('mono').checked,sound:$('sound').checked,volume:+$('volume').dataset.v,soundWhenDim:$('soundWhenDim').checked,chime:$('chime').checked,hour24:$('hour24').checked}}
 // every setting is saved as it's changed (text and number boxes when you leave them or press Enter, sliders when let go)
 for(const s of document.querySelectorAll('[data-save]'))s.addEventListener('change',e=>{if(e.target.id!='q')saveSoon(e.target)});
-for(const id of['temp','wind','volume','sleep'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined){seg(id,e.target.dataset.v);saveSoon(e.target)}};
+for(const id of['temp','wind','volume','sleep','sleepPlug'])$(id).onclick=e=>{if(e.target.dataset.v!==undefined){seg(id,e.target.dataset.v);saveSoon(e.target)}};
 function showDim(){const m=$('dimMode').value;$('hours').hidden=m!='1';$('dimOpts').hidden=m=='0'}
 $('dimMode').onchange=showDim;
 for(const id of['dayBright','nightBright'])$(id).oninput=()=>$(id+'V').textContent=Math.round($(id).value/2.55)+'%';
 function fill(){
   wifiFill(S);placeFill(S);
   if(!$('ssid').value)$('ssid').value=S.ssid||'';
-  seg('temp',S.fahrenheit?1:0);seg('wind',S.wind);seg('volume',S.volume);seg('sleep',S.sleepMin||0);
+  seg('temp',S.fahrenheit?1:0);seg('wind',S.wind);seg('volume',S.volume);seg('sleep',S.sleepMin||0);seg('sleepPlug',S.plugSleepMin||0);
   for(const id of['dayBright','nightBright']){$(id).value=S[id];$(id).oninput()}
   $('dimMode').value=S.dimMode;$('dimStart').value=S.dimStart;$('dimEnd').value=S.dimEnd;$('fadeMinutes').value=S.fadeMinutes;
   for(const id of['mono','sound','soundWhenDim','chime','hour24'])$(id).checked=S[id];showDim();
