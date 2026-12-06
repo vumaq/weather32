@@ -392,6 +392,7 @@ bool fetchWeather(Weather &w) {
   return ok;
 }
 
+uint32_t nightBrightShownAt = 0;  // the settings page changed the night's brightness: shown for a few seconds
 #include "portal.h"
 
 // what the network side is doing, shown on the loading screen
@@ -1831,9 +1832,13 @@ void updateMode() {
   // fade along a curve that looks even to the eye: equal ratios, not equal steps
   float lo = max(1, (int)cfg.nightBright), hi = max(1, (int)cfg.dayBright);
   int b = constrain((int)lroundf(hi * powf(lo / hi, level)), 0, 255);
-  // the demo mode hold: the screen dims to a fifth over the 3 s, so you know it's counting; demo mode is
-  // then at full brightness
-  if (demoMode) b = 255;
+  // demo mode: full brightness while the screen shows how to reach the settings page; once the page is open, the
+  // brightness being set, so a change shows straight away (the night's for a few seconds after it's changed).
+  // Otherwise the demo mode hold: the screen dims to a fifth over the 3 s, so you know it's counting
+  if (demoMode)
+    b = !portal::net.pageOpened ? 255
+        : nightBrightShownAt && millis() - nightBrightShownAt < 5000 ? max(1, (int)cfg.nightBright)
+                                                                     : max(1, (int)cfg.dayBright);
   else b = demoHold.fade(b);
   // left alone for sleepMin: dims to a fifth halfway through, then goes dark (not in demo mode)
   uint32_t idle = millis() - lastTouchAt, sleepMs = sleepMin * 60000UL;
@@ -1871,6 +1876,10 @@ void pollSerial() {
                          (long long)time(nullptr), (long long)rtcEpoch(), wifiUp ? "up" : "down", wifiRssi,
                          (long long)lastNtp, weather.ok ? "ok" : "none", weather.code, weather.isDay ? "day" : "night",
                          weather.now, weather.low, weather.high, weather.wind, weather.windDir, windMul);
+        USBSerial.printf("SCREEN brightness %d (by day %d, at night %d), night mode %s, dimmed %.0f%%, sleep after %d min%s\n",
+                         (int)wantBrightness, cfg.dayBright, cfg.nightBright,
+                         cfg.dimMode == 0 ? "off" : cfg.dimMode == 1 ? "hours" : "sun", dimNow * 100, sleepMin,
+                         demoMode ? ", demo mode" : "");
         USBSerial.printf("POWER %s, battery %s %d%%%s\n", !ui32::power::ok ? "chip missing" : ui32::power::usb ? "usb" : "battery",
                          ui32::power::battery ? "connected" : "none", ui32::power::percent, ui32::power::charging ? ", charging" : "");
       } else if (line.length() && line[0] == 'W') {  // W<code>: preview that weather; W: back to the real weather

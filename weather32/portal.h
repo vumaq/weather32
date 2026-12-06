@@ -103,6 +103,8 @@ void handleSettingsPost() {
   if (in["volume"].is<int>()) s.volume = constrain((int)in["volume"], 0, 2);
   if (in["soundWhenDim"].is<bool>()) s.soundWhenDim = in["soundWhenDim"];
   if (in["chime"].is<bool>()) s.chime = in["chime"];
+  if (s.nightBright != cfg.nightBright) nightBrightShownAt = millis() | 1;  // (shown on the screen a few seconds)
+  else if (s.dayBright != cfg.dayBright) nightBrightShownAt = 0;
   cfg = s;
   saveSoon(500);
   applySettings(forecast);
