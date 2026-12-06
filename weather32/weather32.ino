@@ -1574,7 +1574,7 @@ void drawScreen() {
   int ns = previewLoad >= 0 ? previewLoad : netState;
   bool offline = previewLoad >= 0 ? ns <= NS_JOIN_FAILED : !wifiUp;
   if (!cfg.ssid[0] && previewLoad < 0) ns = NS_JOIN_FAILED;  // no network saved: the X, not "connecting"
-  int bars = !offline ? (wifiRssi > -55 ? 4 : wifiRssi > -65 ? 3 : wifiRssi > -75 ? 2 : 1)
+  int bars = !offline ? ui32::barsFor(wifiRssi)  // (uiFramework32's: no reading yet, none lit)
              : ns == NS_NO_SSID || ns == NS_JOIN_FAILED ? WIFI_X
                                                         : WIFI_SEEK + (millis() / 350) % 5;
   uint32_t key = (uint32_t)(timeValid() ? lt.tm_hour * 60 + lt.tm_min : 9999) * 31 + bars * 7 + (uint32_t)w.at +
